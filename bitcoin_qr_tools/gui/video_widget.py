@@ -8,6 +8,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+import zxingcpp
 from bitcoin_safe_lib.gui.qt.signal_tracker import SignalTracker
 from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtCore import Qt, pyqtSignal
@@ -32,17 +33,41 @@ from bitcoin_qr_tools.i18n import translate
 # Preserve the existing module-level camera helpers for callers.
 from .camera_manager import (
     CAMERA_KEY_ROLE as CAMERA_KEY_ROLE,
+)
+from .camera_manager import (
     CAMERA_REFRESH_MAX_RETRIES as CAMERA_REFRESH_MAX_RETRIES,
+)
+from .camera_manager import (
     CAMERA_REFRESH_RETRY_MS as CAMERA_REFRESH_RETRY_MS,
+)
+from .camera_manager import (
     CAMERA_REFRESH_SETTLE_MS as CAMERA_REFRESH_SETTLE_MS,
+)
+from .camera_manager import (
     SCREEN_CAMERA_KEY as SCREEN_CAMERA_KEY,
+)
+from .camera_manager import (
     CameraKey as CameraKey,
+)
+from .camera_manager import (
     CameraManager,
+)
+from .camera_manager import (
     TypeSomeCamera as TypeSomeCamera,
+)
+from .camera_manager import (
     choose_camera_key_after_refresh as choose_camera_key_after_refresh,
+)
+from .camera_manager import (
     device_camera_key as device_camera_key,
+)
+from .camera_manager import (
     device_identifier as device_identifier,
+)
+from .camera_manager import (
     rtsp_camera_key as rtsp_camera_key,
+)
+from .camera_manager import (
     should_retry_empty_camera_refresh as should_retry_empty_camera_refresh,
 )
 
@@ -58,12 +83,8 @@ FULL_DETECTION_VARIANTS = [
     (11, 35),
     (7, 21),
 ]
-DEFAULT_DETECTION_VARIANTS = [
-    None,
-    (5, 11),
-    (5, 21),
-    (11, 35),
-]
+DEFAULT_DETECTION_VARIANTS = [None]
+ENHANCED_DETECTION_VARIANTS = [None, (5, 11), (5, 21), (11, 35)]
 DEFAULT_DETECTION_MAX_WORKERS = 3
 
 
@@ -133,8 +154,6 @@ class BarcodeData:
         return f"BarcodeData(data={self.data}, rect={self.rect})"
 
 
-
-
 class VideoWidget(QWidget):
     aboutToClose = pyqtSignal(QWidget)
     signal_raw_qr_data = pyqtSignal(object)
@@ -145,26 +164,11 @@ class VideoWidget(QWidget):
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
         self.frame_counter: deque[float] = deque(maxlen=5000)
         self.last_display_fps = time.time()
-        self.cv2 = None
-        self.pyzbar = None
         self.scan_animation_position = 0
         self.last_selected_barcode: BarcodeData | None = None
         self.detection_variants = normalize_detection_variants(None)
         self.max_workers = DEFAULT_DETECTION_MAX_WORKERS
         self.signal_tracker = SignalTracker()
-        try:
-            # check if loading works
-            # it depend on zlib installed in the os
-            from pyzbar import pyzbar
-
-            self.pyzbar = pyzbar
-            logger.info("Load pyzbar successful")
-        except Exception:
-            logger.info("Could not load pyzbar. Trying to load fallback cv2")
-            import cv2
-
-            self.cv2 = cv2
-
         self.label_image = QLabel()
         self.label_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.label_image.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -241,6 +245,13 @@ class VideoWidget(QWidget):
         menu.addAction(action_show_camera_controls)
         action_show_camera_controls.setCheckable(True)
         self.signal_tracker.connect(action_show_camera_controls.triggered, self.middle_widget.setVisible)
+
+        action_enhanced_detection = QAction(
+            translate("video", "Use multiple image transforms for detection"), self
+        )
+        action_enhanced_detection.setCheckable(True)
+        self.signal_tracker.connect(action_enhanced_detection.toggled, self.set_enhanced_detection)
+        menu.addAction(action_enhanced_detection)
 
         action_add_rtsp_camera = QAction(translate("video", "Add RTSP Camera"), self)
         menu.addAction(action_add_rtsp_camera)
@@ -366,14 +377,15 @@ class VideoWidget(QWidget):
         height, width = surface.shape[:2]
         self.scan_animation_position = (self.scan_animation_position - max(1, height // 64)) % height
         cv2.line(
-            surface, (0, self.scan_animation_position), (width - 1, self.scan_animation_position),
-            (0, 255, 0), 5
+            surface,
+            (0, self.scan_animation_position),
+            (width - 1, self.scan_animation_position),
+            (0, 255, 0),
+            5,
         )
 
     @staticmethod
-    def crop(
-        image_surface: np.ndarray, left: float, right: float, top: float, bottom: float
-    ) -> np.ndarray:
+    def crop(image_surface: np.ndarray, left: float, right: float, top: float, bottom: float) -> np.ndarray:
         """Crop proportions from the edges of an RGB frame."""
         h, w = image_surface.shape[:2]
         left_idx = max(int(w * left), 0)
@@ -383,39 +395,26 @@ class VideoWidget(QWidget):
         return image_surface[top_idx:bottom_idx, left_idx:right_idx]
 
     def get_barcodes(self, array: np.ndarray) -> list[BarcodeData]:
-        if self.pyzbar:
-            decoded_codes = self.pyzbar.decode(array)
-            return [BarcodeData(data=decoded.data, rect=decoded.rect) for decoded in decoded_codes]
-        elif self.cv2:
-            array = self.cv2.cvtColor(array, self.cv2.COLOR_RGB2BGR)
-            # Use OpenCV's QRCodeDetector to detect and decode the QR code.
-            detector = self.cv2.QRCodeDetector()
-            val, points, straight_qrcode = detector.detectAndDecode(array)
+        barcodes = []
+        height, width = array.shape[:2]
+        image = zxingcpp.ImageView(array, width, height, zxingcpp.ImageFormat.RGB)
+        for result in zxingcpp.read_barcodes(image):
+            position = result.position
+            corners = (position.top_left, position.top_right, position.bottom_right, position.bottom_left)
+            xs = [point.x for point in corners]
+            ys = [point.y for point in corners]
+            rect = (min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1)
+            barcodes.append(BarcodeData(result.bytes, rect))
+        return barcodes
 
-            barcodes = []
-            if val:
-                # If a QR code is detected, 'val' contains the decoded text.
-                # 'points' contain the coordinates of the QR code corners.
-                if points is not None:
-                    # Convert points to a more manageable format
-                    points = points[0]  # Points are returned in a nested array.
-
-                    # Calculate the bounding rectangle using the points.
-                    x, y, w, h = self.cv2.boundingRect(points.astype(np.int32))
-                    rect = (x, y, w, h)  # Store the rectangle as a tuple
-
-                    barcode = BarcodeData(val.encode(), rect)
-                    barcodes.append(barcode)
-
-            return barcodes
-        else:
-            return []
+    def set_enhanced_detection(self, enabled: bool) -> None:
+        self.set_detection_config(ENHANCED_DETECTION_VARIANTS if enabled else DEFAULT_DETECTION_VARIANTS)
 
     def set_detection_config(self, detection_variants=None, max_workers: int | None = None) -> None:
         self.detection_variants = normalize_detection_variants(detection_variants)
         if max_workers is not None:
             self.max_workers = max_workers
-        elif self.detection_variants == list(DEFAULT_DETECTION_VARIANTS):
+        elif self.detection_variants == list(ENHANCED_DETECTION_VARIANTS):
             self.max_workers = DEFAULT_DETECTION_MAX_WORKERS
         else:
             self.max_workers = None
@@ -464,9 +463,12 @@ class VideoWidget(QWidget):
             except Exception:
                 return []
 
-        list_of_barcodes = threaded_list(
-            transform_and_detect, self.detection_variants, max_workers=self.max_workers
-        )
+        if self.detection_variants == [None]:
+            list_of_barcodes = [self.get_barcodes(array_original)]
+        else:
+            list_of_barcodes = threaded_list(
+                transform_and_detect, self.detection_variants, max_workers=self.max_workers
+            )
         barcodes = sum(list_of_barcodes, [])
         if barcodes:
             logger.debug(

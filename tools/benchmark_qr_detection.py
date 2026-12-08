@@ -173,20 +173,8 @@ def is_expected_success(
 
 class BarcodeScanner:
     def __init__(self):
-        self.cv2 = None
-        self.pyzbar = None
         self.detection_variants = list(DEFAULT_DETECTION_VARIANTS)
         self.max_workers = None
-        try:
-            from pyzbar import pyzbar
-
-            self.pyzbar = pyzbar
-            logger.info("Load pyzbar successful")
-        except Exception:
-            logger.info("Could not load pyzbar. Trying to load fallback cv2")
-            import cv2 as cv2_fallback
-
-            self.cv2 = cv2_fallback
 
     def set_detection_config(
         self,
@@ -198,25 +186,7 @@ class BarcodeScanner:
         )
         self.max_workers = max_workers
 
-    def get_barcodes(self, array: np.ndarray) -> list[BarcodeData]:
-        if self.pyzbar:
-            decoded_codes = self.pyzbar.decode(array)
-            return [BarcodeData(data=decoded.data, rect=decoded.rect) for decoded in decoded_codes]
-        if self.cv2:
-            array = self.cv2.transpose(array)
-            array = self.cv2.cvtColor(array, self.cv2.COLOR_RGB2BGR)
-            detector = self.cv2.QRCodeDetector()
-            val, points, _straight_qrcode = detector.detectAndDecode(array)
-
-            barcodes = []
-            if val and points is not None:
-                points = points[0]
-                y, x, w, h = self.cv2.boundingRect(points.astype(np.int32))
-                rect = (x, y, w, h)
-                barcodes.append(BarcodeData(val.encode(), rect))
-
-            return barcodes
-        return []
+    get_barcodes = VideoWidget.get_barcodes
 
     def detect_with_variants(
         self, array_original: np.ndarray
@@ -234,9 +204,12 @@ class BarcodeScanner:
             except Exception:
                 return []
 
-        list_of_barcodes = threaded_list(
-            transform_and_detect, self.detection_variants, max_workers=self.max_workers
-        )
+        if self.detection_variants == [None]:
+            list_of_barcodes = [self.get_barcodes(array_original)]
+        else:
+            list_of_barcodes = threaded_list(
+                transform_and_detect, self.detection_variants, max_workers=self.max_workers
+            )
         return sum(list_of_barcodes, []), list_of_barcodes
 
 

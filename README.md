@@ -36,6 +36,14 @@ platform; if it starts under XWayland, restart it with `QT_QPA_PLATFORM=wayland`
 
 On X11, the screen source captures the first monitor directly.
 
+### QR detection
+
+The scanner uses ZXing-C++ on the original frame by default. To try the more
+CPU-intensive parallel image transformations, enable **Settings → Use multiple
+image transforms for detection**. To configure this in code, call
+`widget.set_enhanced_detection(True)` or `widget.set_detection_config(...)`.
+The benchmark in `tools/benchmark_qr_detection.py` compares these approaches.
+
 ### Detection even in bad light contitions and bad camera
 
 ![screenshot](docs/bad-light.png)
