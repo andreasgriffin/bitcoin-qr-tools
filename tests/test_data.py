@@ -1,3 +1,5 @@
+import json
+
 import bdkpython as bdk
 import pytest
 
@@ -27,6 +29,22 @@ def test_try_get_descriptor_raises_wrong_network_on_bdk_invalid_network():
         ConverterDescriptor._try_get_descriptor(s, network=bdk.Network.BITCOIN)
 
     assert str(exc_info.value) == "Expected Network BITCOIN"
+
+
+@pytest.mark.parametrize("network", [bdk.Network.TESTNET, bdk.Network.REGTEST, bdk.Network.SIGNET])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_descriptor_network_mismatch_is_reported_for_mainnet_key(network, wrapped):
+    descriptor = "wpkh([a42c6dd3/84h/0h/0h]xpub6F7kX4BXQmadkhCEFfyfAP9xKH4KPPVvetJWuvTDa5DQQdbsMHhiV9sEnXFvA6iBrXPTHekngbRPwBniUHxCBnbt6HutPKgMwcytd4pjunM/0/*)"
+    source = json.dumps({"descriptor": descriptor}) if wrapped else descriptor
+
+    with pytest.raises(WrongNetwork, match=f"Expected Network {network.name}"):
+        ConverterDescriptor._try_get_descriptor(source, network)
+
+    assert ConverterDescriptor._try_get_descriptor(source, bdk.Network.BITCOIN) is not None
+
+
+def test_invalid_descriptor_key_is_not_reported_as_wrong_network():
+    assert ConverterDescriptor._try_get_descriptor("wpkh(invalid-key)", bdk.Network.BITCOIN) is None
 
 
 def test_ConverterLegacyColdcardMultisigWalletExport():
