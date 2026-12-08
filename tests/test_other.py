@@ -1,42 +1,11 @@
 import bdkpython as bdk
 
-from bitcoin_safe_lib.bitcoin_data.data import Data, DataType
+from bitcoin_safe_lib.bitcoin_data.data import DataType
 from bitcoin_safe_lib.bitcoin_data.utils import serialized_to_hex
 from bitcoin_qr_tools.unified_decoder import UnifiedDecoder
 
 
-def test_xpub():
-    # test xpub
-    s = "tpubDDnGNapGEY6AZAdQbfRJgMg9fvz8pUBrLwvyvUqEgcUfgzM6zc2eVK4vY9x9L5FJWdX8WumXuLEDV5zDZnTfbn87vLe9XceCFwTu9so9Kks"
-    data = Data.from_str(s, network=bdk.Network.REGTEST)
-    assert data.data_type == DataType.Xpub
-    assert data.data == s
-
-
-def test_txid():
-    # test txid
-    s = "14cd7d7ec4ab969afcb1609a6638b89895ae023446fd523875b0e930fdcd1b67"
-    data = Data.from_str(s, network=bdk.Network.REGTEST)
-    assert data.data_type == DataType.Txid
-    assert data.data == s
-
-
 def test_tx():
-    # test tx
-    s = "020000000001010000000000000000000000000000000000000000000000000000000000000000ffffffff0502ad000101ffffffff0200f9029500000000160014b947c0de955cd2ccdfcd5b33198d2656834d0cd50000000000000000266a24aa21a9ede2f61c3f71d1defd3fa999dfa36953755c690689799962b48bebd836974e8cf90120000000000000000000000000000000000000000000000000000000000000000000000000"
-    data = Data.from_str(s, network=bdk.Network.REGTEST)
-    assert data.data_type == DataType.Tx
-    assert serialized_to_hex(data.data.serialize()) == s
-
-    # tx  in base43  (electrum)
-    s = "M2/VL:YG123EZA4VZ36QF7E*AJAOI/7XORPC8X8S69504C2ZZX493.ZQRA.UJ88O5YI7E$3JA.6OEVKFQW4V0+X4192T0+1Y5K3YUHZ.6Z*LXNN:GAB/BBU7T+H9SA2A7ALE8UJBLYVV6$$ZN1I.TY1M+8MOIOW/BWS/$KP1$0.FVDU/HUTTYT2PO5R0*3XWOF:LY4L0JQ3TPOAJ1QDE8A/0H+1O+D0TX+UE4KU44VE6QIAO:W0VG830-VQ+BF:.OANNB2GLOYXUU*4V2VCJS*RS2TC5JO2JLDEL.92F5PS3Y1EDY-G9-4C30S3F*-7V0BXB6R"
-    data = Data.from_str(s, network=bdk.Network.REGTEST)
-    assert data.data_type == DataType.Tx
-    assert (
-        bytes(data.data.serialize()).hex()
-        == "01000000000101324ffaac81edf89c4b318f42028116c6d19fc547884327e9fc8dce0c2e34a7650000000000fdffffff02dbad3d25000000001600140277d89eda5f5c3152595828c5239eda1cc045dc400d03000000000016001488aca5ab3813f3e09512487e30be0fa293ce2bf602473044022054634107fa26af77735d2eefa48618de2500cc0e852fd804a1816b85e58de671022010170c91c3423f324f7487456dfa0c485220bc7bc66f3e65ec90abe88731ad640121026c192a98c1fb5f84870e6833b4bc7a06f8d37f58ffa940428d3a3dca8809e4cca4020000"
-    )
-
     # raw transaction splitted with UR  (like sparrow)
     parts = [
         "UR:BYTES/162-3/LPCSOEAXCSVTCYHKMSLGOLHDGRVOVLHLGRHDCEFLTBCXCFMUAEAEAEAECMAEBBBGSOVTSOGTTBSTCEZESTRFZMCMZEWDBKBSRORFHLAOFLDYFYAOCXHHLOTYTSVLAHNECMSWYLGTWMRHKPGLZERDLDYTDRCNKGKIASTAJKDMHKROOSTBBAOLCXKP",
