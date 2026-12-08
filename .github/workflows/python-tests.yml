@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 10 
     strategy:
       matrix:
-        python-version: ['3.10']
+        python-version: ['3.13']
         os: [  ubuntu-latest  ]  # [macos-latest, ubuntu-latest, windows-latest]
 
     steps:
@@ -26,7 +26,7 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libegl1 libpulse0
+        sudo apt-get install -y libegl1 libpulse0 libva-drm2
 
     - name: Install Python dependencies
       run: |

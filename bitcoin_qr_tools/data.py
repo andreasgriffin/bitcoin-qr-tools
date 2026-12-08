@@ -720,6 +720,15 @@ class ConverterDescriptor:
         except bdk.DescriptorError.Key as e:
             if "Invalid network" in str(e):
                 raise WrongNetwork(f"Expected Network {network.name}") from e
+            # Recent BDK versions redact key error details. A successful parse on
+            # the opposite network distinguishes a mismatch from a malformed key.
+            other_network = bdk.Network.TESTNET if network == bdk.Network.BITCOIN else bdk.Network.BITCOIN
+            try:
+                convert_to_bdk_descriptor(s, other_network)
+            except Exception:
+                pass
+            else:
+                raise WrongNetwork(f"Expected Network {network.name}") from e
         except Exception:
             pass
 
@@ -727,6 +736,8 @@ class ConverterDescriptor:
             specter_dict = json.loads(s)
             if "descriptor" in specter_dict:
                 return cls._try_get_descriptor(specter_dict["descriptor"], network=network)
+        except WrongNetwork:
+            raise
         except Exception:
             pass
         return None
