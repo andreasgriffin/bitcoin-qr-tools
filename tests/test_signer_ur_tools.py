@@ -4,8 +4,8 @@ import bdkpython as bdk
 import pytest
 from hwilib.descriptor import parse_descriptor
 
-from bitcoin_qr_tools.data import Data, DataType
-from bitcoin_qr_tools.signer_info import SignerInfo
+from bitcoin_safe_lib.bitcoin_data.data import Data, DataType
+from bitcoin_safe_lib.bitcoin_data.signer_info import SignerInfo
 from bitcoin_qr_tools.unified_decoder import UnifiedDecoder
 from bitcoin_qr_tools.ur_tools import URTools
 from bitcoin_qr_tools.urtypes.crypto import Account as UR_ACCOUNT

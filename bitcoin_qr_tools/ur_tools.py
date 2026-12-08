@@ -3,10 +3,12 @@ from typing import Any
 
 import bdkpython as bdk
 from base58 import b58decode_check
+from bitcoin_safe_lib.bitcoin_data.data import Data
+from bitcoin_safe_lib.bitcoin_data.signer_info import SignerInfo
+from bitcoin_safe_lib.bitcoin_data.utils import _flatten_descriptors
 from hwilib.descriptor import MultisigDescriptor, PubkeyProvider, parse_descriptor
 from hwilib.key import KeyOriginInfo, parse_path
 
-from bitcoin_qr_tools.data import Data, SignerInfo
 from bitcoin_qr_tools.urtypes.crypto import SCRIPT_EXPRESSION_TAG_MAP
 from bitcoin_qr_tools.urtypes.crypto import CoinInfo as UR_CoinInfo
 from bitcoin_qr_tools.urtypes.crypto import HDKey as UR_HDKey
@@ -14,7 +16,6 @@ from bitcoin_qr_tools.urtypes.crypto import Keypath as UR_KeyPath
 from bitcoin_qr_tools.urtypes.crypto import MultiKey as UR_MultiKey
 from bitcoin_qr_tools.urtypes.crypto import PathComponent as UR_PathComponent
 from bitcoin_qr_tools.urtypes.crypto import ScriptExpression as UR_ScriptExpression
-from bitcoin_qr_tools.utils import _flatten_descriptors
 
 from .urtypes.crypto import Account as UR_ACCOUNT
 from .urtypes.crypto import Output as UR_OUTPUT

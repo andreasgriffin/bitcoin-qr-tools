@@ -31,6 +31,7 @@ import os
 import sys
 from pathlib import Path
 
+from bitcoin_safe_lib.bitcoin_data.data import Data
 from PIL import Image
 from PyQt6 import sip
 from PyQt6.QtCore import QByteArray, QEvent, QObject, QRectF, QSize, Qt, QTimer
@@ -56,7 +57,6 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from bitcoin_qr_tools.data import Data
 from bitcoin_qr_tools.qr_generator import QRGenerator
 from bitcoin_qr_tools.unified_encoder import QrExportTypes, UnifiedEncoder
 

@@ -5,11 +5,11 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 import bdkpython as bdk
+from bitcoin_safe_lib.bitcoin_data.data import Data, DataType
+from bitcoin_safe_lib.bitcoin_data.signer_info import SignerInfo
 
 from bitcoin_qr_tools import bbqr
 from bitcoin_qr_tools.bbqr.consts import FILETYPE_NAMES, KNOWN_FILETYPES
-from bitcoin_qr_tools.data import Data, DataType
-from bitcoin_qr_tools.signer_info import SignerInfo
 from bitcoin_qr_tools.ur_tools import URTools
 from bitcoin_qr_tools.urtypes.crypto.account import CRYPTO_ACCOUNT
 from bitcoin_qr_tools.urtypes.crypto.output import CRYPTO_OUTPUT
