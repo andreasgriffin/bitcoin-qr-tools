@@ -53,7 +53,7 @@ develop = false
 
 [package.dependencies]
 base58 = "^2.1.1"
-bdkpython = "^3.0.0"
+bdkpython = "^3.2.0"
 cryptography = ">=46.0.5"
 hwi = {git = "https://github.com/bitcoin-core/HWI.git", branch = "master"}
 numpy = "2.2.1"
@@ -64,7 +64,7 @@ pyqt6 = "^6.9.0"
 type = "git"
 url = "https://github.com/andreasgriffin/bitcoin-safe-lib.git"
 reference = "extract-bitcoin-data"
-resolved_reference = "b70a53aa3ab9ef881ce9c9ca569ec6af5259a3e1"
+resolved_reference = "d2a7cf181e807b02f044c6d189287222d0b350e7"
 
 [[package]]
 name = "cbor2"
