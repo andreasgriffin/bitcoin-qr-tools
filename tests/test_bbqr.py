@@ -4,7 +4,8 @@ import bdkpython as bdk
 import pytest
 
 from bitcoin_qr_tools.bbqr.split import BBQRCapacityError, split_qrs
-from bitcoin_qr_tools.data import Data, DataType, serialized_to_hex
+from bitcoin_safe_lib.bitcoin_data.data import Data, DataType
+from bitcoin_safe_lib.bitcoin_data.utils import serialized_to_hex
 from bitcoin_qr_tools.unified_decoder import UnifiedDecoder
 from bitcoin_qr_tools.unified_encoder import QrExportTypes, UnifiedEncoder
 

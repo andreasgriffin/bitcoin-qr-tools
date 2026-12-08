@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 from PyQt6 import QtCore, QtWidgets
 
-from bitcoin_qr_tools.data import Data
+from bitcoin_safe_lib.bitcoin_data.data import Data
 from bitcoin_qr_tools.gui.video_widget import (
     BarcodeData,
     DEFAULT_DETECTION_VARIANTS,

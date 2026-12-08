@@ -1,4 +1,4 @@
-from bitcoin_qr_tools.data import ConverterXpub
+from bitcoin_safe_lib.bitcoin_data.converter_xpub import ConverterXpub
 
 
 def test_convert_slip132_to_bip32():

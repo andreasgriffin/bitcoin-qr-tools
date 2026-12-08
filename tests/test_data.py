@@ -3,8 +3,13 @@ import json
 import bdkpython as bdk
 import pytest
 
-from bitcoin_qr_tools.data import ConverterDescriptor, ConverterMultisigWalletExport, Data, DataType
-from bitcoin_qr_tools.utils import DecodingException, WrongNetwork
+from bitcoin_safe_lib.bitcoin_data.data import (
+    ConverterDescriptor,
+    ConverterMultisigWalletExport,
+    Data,
+    DataType,
+)
+from bitcoin_safe_lib.bitcoin_data.utils import DecodingException, WrongNetwork
 
 
 def test_descriptor():

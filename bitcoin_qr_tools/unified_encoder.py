@@ -3,14 +3,14 @@ import logging
 from dataclasses import dataclass
 
 import bdkpython as bdk
+from bitcoin_safe_lib.bitcoin_data.data import Data, DataType
+from bitcoin_safe_lib.bitcoin_data.utils import hex_to_serialized
 
 from bitcoin_qr_tools.bbqr.split import BBQRCapacityError, split_qrs
-from bitcoin_qr_tools.data import Data, DataType
 from bitcoin_qr_tools.ur_tools import URTools
 from bitcoin_qr_tools.urtypes.bytes import BYTES
 from bitcoin_qr_tools.urtypes.crypto.output import CRYPTO_OUTPUT
 from bitcoin_qr_tools.urtypes.crypto.psbt import CRYPTO_PSBT
-from bitcoin_qr_tools.utils import hex_to_serialized
 
 from .ur.cbor_lite import CBOREncoder
 from .ur.ur import UR

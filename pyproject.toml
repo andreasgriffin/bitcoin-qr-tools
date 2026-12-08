@@ -5,7 +5,7 @@ line-length = 110
 
 [tool.poetry]
 name = "bitcoin-qr-tools"
-version = "4.0.0"
+version = "5.0.0"
 authors = ["andreasgriffin <andreasgriffin@proton.me>"]
 license = "GPL-3.0"
 readme = "README.md"
@@ -25,7 +25,7 @@ pillow = ">=10.4.0"
 numpy = "^2.0.1"
 opencv-python-headless = "^4.10.0.84"
 pyzbar =  { git = "https://github.com/andreasgriffin/pyzbar.git", rev = "bad840c31dd0f92b616ca29642a408804d5cfa37" }   # "^0.7.9"
-bitcoin-safe-lib = {  git = "https://github.com/andreasgriffin/bitcoin-safe-lib.git", branch = "main" }  
+bitcoin-safe-lib = {  git = "https://github.com/andreasgriffin/bitcoin-safe-lib.git", branch = "extract-bitcoin-data" }
 
 [tool.poetry.group.dev.dependencies]
 pytest = ">=8.2.2"

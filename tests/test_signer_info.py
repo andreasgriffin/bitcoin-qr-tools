@@ -1,13 +1,9 @@
 import bdkpython as bdk
 import pytest
 
-from bitcoin_qr_tools.data import (
-    Data,
-    DataType,
-    DecodingException,
-    SignerInfo,
-    WrongNetwork,
-)
+from bitcoin_safe_lib.bitcoin_data.data import Data, DataType
+from bitcoin_safe_lib.bitcoin_data.utils import DecodingException, WrongNetwork
+from bitcoin_safe_lib.bitcoin_data.signer_info import SignerInfo
 from bitcoin_qr_tools.unified_decoder import UnifiedDecoder
 
 

@@ -1,6 +1,7 @@
 import bdkpython as bdk
 
-from bitcoin_qr_tools.data import ConverterAddress, Data, DataType, DecodingException
+from bitcoin_safe_lib.bitcoin_data.data import ConverterAddress, Data, DataType
+from bitcoin_safe_lib.bitcoin_data.utils import DecodingException
 
 # random addresses from mainnet blockchain
 TEST_ADDRESSES = [

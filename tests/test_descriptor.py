@@ -4,8 +4,10 @@ import bdkpython as bdk
 import pytest
 from hwilib.descriptor import parse_descriptor
 
-from bitcoin_qr_tools.data import Data, DataType, InconsistentDescriptors, SignerInfo
-from bitcoin_qr_tools.multipath_descriptor import (
+from bitcoin_safe_lib.bitcoin_data.data import Data, DataType
+from bitcoin_safe_lib.bitcoin_data.utils import InconsistentDescriptors
+from bitcoin_safe_lib.bitcoin_data.signer_info import SignerInfo
+from bitcoin_safe_lib.bitcoin_data.multipath_descriptor import (
     address_descriptor_from_multipath_descriptor,
     convert_to_bdk_descriptor,
     convert_to_multipath_descriptor,
