@@ -63,8 +63,8 @@ pyqt6 = "^6.9.0"
 [package.source]
 type = "git"
 url = "https://github.com/andreasgriffin/bitcoin-safe-lib.git"
-reference = "extract-bitcoin-data"
-resolved_reference = "8c6001f44e696798322bb187ca1d4666a88a2cfc"
+reference = "main"
+resolved_reference = "d5f74d1a77513a70e2eae47b0442ee41d62bd9fb"
 
 [[package]]
 name = "cbor2"
@@ -1084,4 +1084,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<3.15"
-content-hash = "5c99ea33d526d11e71b6da058735c59d5c81156857972f0ec1c9f53bf88fc2bc"
+content-hash = "f8399ddbd15c3e6efcb11592fc37115733fd2c1b2f0d9f81a7948f388fd932a9"
