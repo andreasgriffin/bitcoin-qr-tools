@@ -396,6 +396,7 @@ class VideoWidget(QWidget):
 
     def get_barcodes(self, array: np.ndarray) -> list[BarcodeData]:
         barcodes = []
+        array = np.ascontiguousarray(array)
         height, width = array.shape[:2]
         image = zxingcpp.ImageView(array, width, height, zxingcpp.ImageFormat.RGB)
         for result in zxingcpp.read_barcodes(image):

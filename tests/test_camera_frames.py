@@ -69,6 +69,18 @@ def test_zxing_qr_detection_and_overlay_coordinates():
     assert width > 0 and height > 0
 
 
+def test_zxing_decodes_noncontiguous_frame():
+    buf = BytesIO()
+    segno.make("bitcoin:sliced", micro=False).save(buf, kind="png", scale=6, border=4)
+    qr = np.asarray(Image.open(buf).convert("RGB"))
+    height, width = qr.shape[:2]
+    padded = np.zeros((height, width + 20, 3), dtype=np.uint8)
+    padded[:, 10 : 10 + width] = qr
+    frame = padded[:, 10 : 10 + width]
+    assert not frame.flags.c_contiguous
+    assert VideoWidget.get_barcodes(SimpleNamespace(), frame)[0].data == b"bitcoin:sliced"
+
+
 def test_qt_camera_discovery_preserves_device_identity_and_reuses_open_camera(monkeypatch):
     monkeypatch.setattr("bitcoin_qr_tools.gui.camera_manager.sys.platform", "linux")
     monkeypatch.setattr(
