@@ -11,6 +11,7 @@
         "program": "${workspaceFolder}/demo_reader.py",
         "cwd": "${workspaceFolder}",
         "console": "integratedTerminal",
+        "preLaunchTask": "Poetry Install",
       },
     {
       "name": "Pytest",
