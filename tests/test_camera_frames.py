@@ -70,6 +70,7 @@ def test_opencv_qr_detection_and_overlay_coordinates():
 
 
 def test_qt_camera_discovery_preserves_device_identity_and_reuses_open_camera(monkeypatch):
+    monkeypatch.setattr('bitcoin_qr_tools.gui.camera_manager.sys.platform', 'linux')
     monkeypatch.setattr('bitcoin_qr_tools.gui.camera_manager.get_qt_camera_devices', lambda: [
         ('Webcam', '/dev/video4'), ('Webcam', '/dev/video9')
     ])
@@ -84,6 +85,19 @@ def test_qt_camera_discovery_preserves_device_identity_and_reuses_open_camera(mo
     ]
     assert devices[0][2] is current
     open_camera.assert_called_once_with('/dev/video9')
+
+
+def test_qt_camera_frame_conversion_handles_padded_rows():
+    from PyQt6.QtGui import QColor, QImage
+    from PyQt6.QtMultimedia import QVideoFrame
+    from bitcoin_qr_tools.gui.qt_camera import QtCamera
+
+    image = QImage(1, 2, QImage.Format.Format_RGB888)
+    image.setPixelColor(0, 0, QColor(1, 2, 3))
+    image.setPixelColor(0, 1, QColor(4, 5, 6))
+    camera = QtCamera.__new__(QtCamera)
+    camera._on_frame(QVideoFrame(image))
+    np.testing.assert_array_equal(camera._frame, [[[1, 2, 3]], [[4, 5, 6]]])
 
 
 def test_denied_camera_permission_skips_discovery(monkeypatch):

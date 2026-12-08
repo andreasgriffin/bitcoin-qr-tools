@@ -1,6 +1,7 @@
 """Manage camera sources, device refreshes, and capture lifecycle."""
 
 import logging
+import sys
 import time
 from typing import Any
 
@@ -16,12 +17,13 @@ from bitcoin_qr_tools.i18n import translate
 from bitcoin_qr_tools.rtsp_camera import RTSPCamera
 from bitcoin_qr_tools.screen_camera import ScreenCamera
 
-from .camera_labels import get_qt_camera_devices, uniquify_camera_labels
+from .camera_labels import _decode_qt_camera_id, get_qt_camera_devices, uniquify_camera_labels
 from .camera_permission import CameraPermissionStatus, ensure_camera_permission
+from .qt_camera import QtCamera
 
 logger = logging.getLogger(__name__)
 
-TypeSomeCamera = CV2Camera | RTSPCamera | ScreenCamera
+TypeSomeCamera = CV2Camera | QtCamera | RTSPCamera | ScreenCamera
 CameraKey = tuple[str, str | int]
 CAMERA_KEY_ROLE = Qt.ItemDataRole.UserRole + 1
 SCREEN_CAMERA_KEY: CameraKey = ("screen", "screen")
@@ -137,12 +139,12 @@ class CameraManager(QObject):
             return None
         try:
             frame = camera.get_image()
-            if isinstance(camera, CV2Camera):
+            if isinstance(camera, (CV2Camera, QtCamera)) and frame is not None:
                 camera._refresh_requested_for_failed_frame = False
             return frame
         except Exception as e:
             logger.debug("Could not capture image: %s", e)
-            if isinstance(camera, CV2Camera) and not getattr(camera, "_refresh_requested_for_failed_frame", False):
+            if isinstance(camera, (CV2Camera, QtCamera)) and not getattr(camera, "_refresh_requested_for_failed_frame", False):
                 camera._refresh_requested_for_failed_frame = True
                 if not self.camera_refresh_timer.isActive():
                     self.schedule_camera_refresh()
@@ -355,9 +357,26 @@ class CameraManager(QObject):
             logger.info("Camera permission denied; skipping camera discovery")
             return []
 
-        qt_camera_devices = get_qt_camera_devices()
+        if sys.platform == "darwin":
+            devices = QMediaDevices.videoInputs()
+            cameras = []
+            for index, device in enumerate(devices):
+                identifier = _decode_qt_camera_id(device.id())
+                if not identifier:
+                    logger.warning("Skipping camera without a stable device identifier")
+                    continue
+                current = self.current_camera
+                if isinstance(current, QtCamera) and current.identifier == identifier and not current._capture_failed:
+                    camera = current
+                else:
+                    camera = QtCamera(device, identifier)
+                cameras.append((index, device.description().strip() or identifier, camera))
+            labels = uniquify_camera_labels([name for _, name, _ in cameras])
+            return [(index, label, camera) for (index, _, camera), label in zip(cameras, labels, strict=False)]
+
+        camera_devices = get_qt_camera_devices()
         valid_cameras: list[tuple[int, str, TypeSomeCamera]] = []
-        for index, (description, identifier) in enumerate(qt_camera_devices):
+        for index, (description, identifier) in enumerate(camera_devices):
             # V4L device paths identify the same device in Qt and OpenCV. Other
             # platforms' Qt identifiers cannot generally be opened by OpenCV.
             source = identifier if identifier.startswith("/dev/video") else index
@@ -366,6 +385,7 @@ class CameraManager(QObject):
             if (
                 isinstance(current, CV2Camera)
                 and getattr(current, "identifier", None) == camera_key
+                and current.device_index == source
                 and not current._capture_failed
             ):
                 camera = current
@@ -376,7 +396,7 @@ class CameraManager(QObject):
                 camera._discovered_by_qt = True
                 valid_cameras.append((index, description or str(source), camera))
 
-        if not qt_camera_devices:
+        if not camera_devices:
             current = self.current_camera
             if (
                 isinstance(current, CV2Camera)

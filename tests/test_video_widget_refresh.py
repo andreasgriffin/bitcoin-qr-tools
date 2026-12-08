@@ -176,6 +176,7 @@ def test_qt_camera_is_not_kept_when_device_list_becomes_empty(monkeypatch):
     from bitcoin_qr_tools.gui.camera_manager import CameraManager
 
     monkeypatch.setattr('bitcoin_qr_tools.gui.camera_manager.get_qt_camera_devices', lambda: [])
+    monkeypatch.setattr('bitcoin_qr_tools.gui.camera_manager.sys.platform', 'linux')
     camera = CV2Camera(0)
     camera.identifier = 0
     camera._discovered_by_qt = True
@@ -184,6 +185,43 @@ def test_qt_camera_is_not_kept_when_device_list_becomes_empty(monkeypatch):
                              current_camera=camera, get_cv2camera=get_cv2camera)
     assert CameraManager.get_valid_cameras(widget) == []
     get_cv2camera.assert_called_once_with(0)
+
+
+def test_macos_discovery_uses_qt_device_identity_after_reordering(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from bitcoin_qr_tools.gui.camera_permission import CameraPermissionStatus
+    from bitcoin_qr_tools.gui.camera_manager import CameraManager
+
+    class Device:
+        def __init__(self, identifier, name):
+            self.identifier, self.name = identifier, name
+        def id(self):
+            return self.identifier.encode()
+        def description(self):
+            return self.name
+
+    class Camera:
+        def __init__(self, device, identifier):
+            self.device, self.identifier = device, identifier
+            self._capture_failed = False
+
+    builtin, usb = Device('builtin-id', 'Built-in'), Device('usb-id', 'USB')
+    devices = [builtin, usb]
+    monkeypatch.setattr('bitcoin_qr_tools.gui.camera_manager.sys.platform', 'darwin')
+    monkeypatch.setattr('bitcoin_qr_tools.gui.camera_manager.QMediaDevices.videoInputs', lambda: devices)
+    monkeypatch.setattr('bitcoin_qr_tools.gui.camera_manager.QtCamera', Camera)
+    manager = SimpleNamespace(camera_permission_status=CameraPermissionStatus.AUTHORIZED,
+                              current_camera=None, get_cv2camera=Mock())
+    first = CameraManager.get_valid_cameras(manager)
+    manager.current_camera = first[0][2]
+    devices[:] = [usb, builtin]
+    refreshed = CameraManager.get_valid_cameras(manager)
+    assert [(name, camera.device, camera.identifier) for _, name, camera in refreshed] == [
+        ('USB', usb, 'usb-id'), ('Built-in', builtin, 'builtin-id'),
+    ]
+    assert refreshed[1][2] is manager.current_camera
+    manager.get_cv2camera.assert_not_called()
 
 
 def test_unplug_last_camera_falls_back_to_screen_after_retry(monkeypatch):
