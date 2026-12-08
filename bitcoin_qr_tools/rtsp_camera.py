@@ -3,7 +3,7 @@ import os
 import sys
 
 import cv2
-import pygame
+import numpy as np
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QCloseEvent, QImage, QPixmap
 from PyQt6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
@@ -56,7 +56,7 @@ class RTSPCamera:
         """
         Capture a single frame from the RTSP stream.
 
-        :return: The captured frame as a numpy array, or None if capture failed.
+        :return: The mirrored RGB frame as a height-by-width NumPy array.
         """
         if not self._open or not self._cam:
             raise RuntimeError("Camera is not initialized, call start() first")
@@ -65,10 +65,7 @@ class RTSPCamera:
         if not ret:
             raise RuntimeError("Failed to capture image")
 
-        # Convert numpy array to pygame.Surface
-        surface = pygame.surfarray.make_surface(frame.swapaxes(0, 1))
-        surface = pygame.transform.flip(surface, True, False)
-        return surface
+        return cv2.flip(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), 1)
 
     def __del__(self):
         """
@@ -92,8 +89,8 @@ if __name__ == "__main__":
             self.timer.timeout.connect(self.update_frame)
             self.timer.start(30)  # Update at ~33fps
 
-        def showSurface(self, surface: pygame.Surface, scale_to=(640, 480)):
-            array3d = pygame.surfarray.array3d(surface)
+        def showSurface(self, surface: np.ndarray, scale_to=(640, 480)):
+            array3d = np.ascontiguousarray(surface)
             height, width, _ = array3d.shape
             bytes_per_line = 3 * width
             q_image = QImage(array3d.data, width, height, bytes_per_line, QImage.Format.Format_RGB888)

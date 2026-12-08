@@ -6,10 +6,12 @@
     "configurations": [ 
       {
         "name": "demo",
-        "type": "python",
+        "type": "debugpy",
         "request": "launch",
-        "program": "demo_reader.py",
+        "program": "${workspaceFolder}/demo_reader.py",
+        "cwd": "${workspaceFolder}",
         "console": "integratedTerminal",
+        "preLaunchTask": "Poetry Install",
       },
     {
       "name": "Pytest",

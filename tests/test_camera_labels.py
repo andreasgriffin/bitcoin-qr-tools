@@ -44,4 +44,7 @@ def test_uniquify_camera_labels_only_suffixes_duplicates():
 
 
 def test_get_qt_camera_devices_returns_empty_list_when_qt_multimedia_is_unavailable():
+    from PyQt6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication(['pytest', '-platform', 'offscreen'])
     assert isinstance(get_qt_camera_devices(), list)

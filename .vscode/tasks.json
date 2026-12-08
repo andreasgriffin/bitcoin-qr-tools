@@ -6,7 +6,7 @@
             "type": "shell",
             "command": "poetry install",
             "osx": {
-                "command": "export PATH=\"$HOME/.local/bin:$HOME/.poetry/bin:$HOME/Library/Application Support/pypoetry/venv/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH\"; poetry install || python3 -m poetry install || python -m poetry install"
+                "command": "export PATH=\"$HOME/.local/bin:$HOME/.poetry/bin:$HOME/Library/Application Support/pypoetry/venv/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH\"; if command -v poetry >/dev/null 2>&1; then poetry install; elif python3 -c 'import poetry' >/dev/null 2>&1; then python3 -m poetry install; elif python -c 'import poetry' >/dev/null 2>&1; then python -m poetry install; else echo 'Poetry was not found. Install Poetry and try again.' >&2; exit 1; fi"
             },
             "options": {
                 "cwd": "${workspaceFolder}"
