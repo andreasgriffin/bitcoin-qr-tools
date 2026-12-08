@@ -9,6 +9,7 @@ from PIL import Image
 
 from bitcoin_qr_tools.cv2camera import CV2Camera
 from bitcoin_qr_tools.gui.camera_permission import CameraPermissionStatus
+from bitcoin_qr_tools.gui.camera_manager import CameraManager
 from bitcoin_qr_tools.gui.video_widget import VideoWidget
 from bitcoin_qr_tools.rtsp_camera import RTSPCamera
 from bitcoin_qr_tools.screen_camera import ScreenCamera
@@ -69,7 +70,7 @@ def test_opencv_qr_detection_and_overlay_coordinates():
 
 
 def test_qt_camera_discovery_preserves_device_identity_and_reuses_open_camera(monkeypatch):
-    monkeypatch.setattr('bitcoin_qr_tools.gui.video_widget.get_qt_camera_devices', lambda: [
+    monkeypatch.setattr('bitcoin_qr_tools.gui.camera_manager.get_qt_camera_devices', lambda: [
         ('Webcam', '/dev/video4'), ('Webcam', '/dev/video9')
     ])
     current = CV2Camera('/dev/video4')
@@ -77,7 +78,7 @@ def test_qt_camera_discovery_preserves_device_identity_and_reuses_open_camera(mo
     open_camera = Mock(side_effect=lambda source: CV2Camera(source))
     widget = SimpleNamespace(camera_permission_status=CameraPermissionStatus.AUTHORIZED,
                              current_camera=current, get_cv2camera=open_camera)
-    devices = VideoWidget.get_valid_cameras(widget)
+    devices = CameraManager.get_valid_cameras(widget)
     assert [(index, label, camera.identifier) for index, label, camera in devices] == [
         (0, 'Webcam (1)', '/dev/video4'), (1, 'Webcam (2)', '/dev/video9')
     ]
@@ -87,9 +88,9 @@ def test_qt_camera_discovery_preserves_device_identity_and_reuses_open_camera(mo
 
 def test_denied_camera_permission_skips_discovery(monkeypatch):
     discover = Mock()
-    monkeypatch.setattr('bitcoin_qr_tools.gui.video_widget.get_qt_camera_devices', discover)
+    monkeypatch.setattr('bitcoin_qr_tools.gui.camera_manager.get_qt_camera_devices', discover)
     widget = SimpleNamespace(camera_permission_status=CameraPermissionStatus.DENIED)
-    assert VideoWidget.get_valid_cameras(widget) == []
+    assert CameraManager.get_valid_cameras(widget) == []
     discover.assert_not_called()
 
 
@@ -111,7 +112,7 @@ def test_update_frame_detects_and_displays_qr_without_changing_frame_orientation
         _draw_scan_animation_frame = VideoWidget._draw_scan_animation_frame
 
     scanner = Scanner()
-    scanner.current_camera = SimpleNamespace(get_image=lambda: frame)
+    scanner.camera_manager = SimpleNamespace(get_image=lambda: frame)
     scanner.pyzbar, scanner.cv2 = None, cv2
     scanner.frame_counter, scanner.last_display_fps = deque(maxlen=5000), time.time()
     scanner.zoom = 1

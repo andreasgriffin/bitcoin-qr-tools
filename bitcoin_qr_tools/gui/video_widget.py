@@ -12,7 +12,6 @@ from bitcoin_safe_lib.gui.qt.signal_tracker import SignalTracker
 from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QAction, QCloseEvent
-from PyQt6.QtMultimedia import QMediaDevices
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -29,12 +28,23 @@ from PyQt6.QtWidgets import (
 )
 
 from bitcoin_qr_tools.i18n import translate
-from bitcoin_qr_tools.rtsp_camera import RTSPCamera
-from bitcoin_qr_tools.screen_camera import ScreenCamera
 
-from ..cv2camera import CV2Camera
-from .camera_labels import get_qt_camera_devices, uniquify_camera_labels
-from .camera_permission import CameraPermissionStatus, ensure_camera_permission
+# Preserve the existing module-level camera helpers for callers.
+from .camera_manager import (
+    CAMERA_KEY_ROLE as CAMERA_KEY_ROLE,
+    CAMERA_REFRESH_MAX_RETRIES as CAMERA_REFRESH_MAX_RETRIES,
+    CAMERA_REFRESH_RETRY_MS as CAMERA_REFRESH_RETRY_MS,
+    CAMERA_REFRESH_SETTLE_MS as CAMERA_REFRESH_SETTLE_MS,
+    SCREEN_CAMERA_KEY as SCREEN_CAMERA_KEY,
+    CameraKey as CameraKey,
+    CameraManager,
+    TypeSomeCamera as TypeSomeCamera,
+    choose_camera_key_after_refresh as choose_camera_key_after_refresh,
+    device_camera_key as device_camera_key,
+    device_identifier as device_identifier,
+    rtsp_camera_key as rtsp_camera_key,
+    should_retry_empty_camera_refresh as should_retry_empty_camera_refresh,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -123,63 +133,6 @@ class BarcodeData:
         return f"BarcodeData(data={self.data}, rect={self.rect})"
 
 
-TypeSomeCamera = CV2Camera | RTSPCamera | ScreenCamera
-CameraKey = tuple[str, str | int]
-CAMERA_KEY_ROLE = Qt.ItemDataRole.UserRole + 1
-SCREEN_CAMERA_KEY: CameraKey = ("screen", "screen")
-CAMERA_REFRESH_SETTLE_MS = 250
-CAMERA_REFRESH_RETRY_MS = 1000
-CAMERA_REFRESH_MAX_RETRIES = 4
-
-
-def device_camera_key(identifier: str | int) -> CameraKey:
-    return ("device", identifier)
-
-
-def rtsp_camera_key(url: str) -> CameraKey:
-    return ("rtsp", url)
-
-
-def device_identifier(camera_name: str | int, index: int) -> str | int:
-    if isinstance(camera_name, str) and camera_name.strip():
-        return camera_name.strip()
-    return index
-
-
-def choose_camera_key_after_refresh(
-    current_key: CameraKey | None,
-    previous_device_keys: list[CameraKey],
-    refreshed_device_keys: list[CameraKey],
-    preserved_custom_keys: list[CameraKey],
-    auto_switch_new: bool,
-) -> CameraKey | None:
-    if auto_switch_new:
-        new_device_keys = [key for key in refreshed_device_keys if key not in previous_device_keys]
-        if new_device_keys:
-            return new_device_keys[-1]
-
-    if current_key in refreshed_device_keys or current_key in preserved_custom_keys:
-        return current_key
-
-    if refreshed_device_keys:
-        return refreshed_device_keys[0]
-
-    non_screen_custom_keys = [key for key in preserved_custom_keys if key != SCREEN_CAMERA_KEY]
-    if non_screen_custom_keys:
-        return non_screen_custom_keys[-1]
-
-    if preserved_custom_keys:
-        return preserved_custom_keys[0]
-
-    return None
-
-
-def should_retry_empty_camera_refresh(
-    previous_device_keys: list[CameraKey],
-    refreshed_device_keys: list[CameraKey],
-    retries_remaining: int,
-) -> bool:
-    return bool(previous_device_keys) and not refreshed_device_keys and retries_remaining > 0
 
 
 class VideoWidget(QWidget):
@@ -293,8 +246,6 @@ class VideoWidget(QWidget):
         menu.addAction(action_add_rtsp_camera)
         self.signal_tracker.connect(action_add_rtsp_camera.triggered, self.prompt_rtsp_url)
 
-        self.camera_permission_status = ensure_camera_permission()
-
         self._layout = QVBoxLayout()
         self._layout.addWidget(self.label_image)
         self._layout.addWidget(self.preset_process_checkbox)
@@ -303,28 +254,14 @@ class VideoWidget(QWidget):
 
         self.setLayout(self._layout)
 
-        self.current_camera: TypeSomeCamera | None = None
-        self._media_devices: QMediaDevices | None = None
-        self._camera_refresh_retries_remaining = 0
-        self.camera_refresh_timer = QtCore.QTimer(self)
-        self.camera_refresh_timer.setInterval(CAMERA_REFRESH_SETTLE_MS)
-        self.camera_refresh_timer.setSingleShot(True)
-        self.signal_tracker.connect(self.camera_refresh_timer.timeout, self._refresh_available_cameras)
+        self.camera_manager = CameraManager(self.combo_cameras, self)
+        self.signal_tracker.connect(self.camera_manager.camera_changed, self._on_camera_changed)
+        self.signal_tracker.connect(self.camera_manager.status_message, self.label_image.setText)
 
         self.timer = QtCore.QTimer(self)
         self.signal_tracker.connect(self.timer.timeout, self.update_frame)
         self.timer.start(int(1000.0 / 30.0))  # 30 FPS
-
-        self.refresh_camera_list(auto_switch_new=False)
-        screen_camera = ScreenCamera()
-        self.signal_tracker.connect(screen_camera.capture_error, self._on_screen_capture_error)
-        self._add_camera_item(translate("video", "Screen"), screen_camera, SCREEN_CAMERA_KEY)
-
-        # signals
-        self.signal_tracker.connect(self.combo_cameras.currentIndexChanged, self.switch_camera)
-        if self.current_camera is None:
-            self.switch_camera(self.combo_cameras.currentIndex())
-        self._connect_camera_hotplug_notifications()
+        self.camera_manager.start()
 
         signal.signal(signal.SIGTERM, self.signal_handler)
         signal.signal(signal.SIGINT, self.signal_handler)  # Handle Ctrl+C
@@ -346,186 +283,71 @@ class VideoWidget(QWidget):
             self.add_rtsp_camera(text)
 
     def add_rtsp_camera(self, url: str):
-        # Here you would add your actual logic to handle the RTSP camera
-        # This is a placeholder function to illustrate what you might do
-        logger.debug("Adding RTSP Camera with URL:", url)
-        # Assume validation of the URL or further actions here
+        if not self.camera_manager.add_rtsp_camera(url):
+            QMessageBox().warning(
+                None, translate("video", "Error"), translate("video", "The camera could not be opened")
+            )
 
-        for enable_udp in [False, True]:
-            temp_camera = RTSPCamera(url)
-            try:
-                temp_camera.start(enable_udp=enable_udp)
-                temp_camera.stop()
-                self._add_camera_item(str(url), temp_camera, rtsp_camera_key(url))
-                self.combo_cameras.setCurrentIndex(self.combo_cameras.count() - 1)
-                self.switch_camera(self.combo_cameras.count() - 1)
-                return
-            except Exception:
-                logger.debug(f"{temp_camera} with enable_udp {enable_udp} could not be opened")
+    @property
+    def current_camera(self):
+        return self.camera_manager.current_camera
 
-        QMessageBox().warning(
-            None, translate("video", "Error"), translate("video", "The camera could not be opened")
-        )
+    @current_camera.setter
+    def current_camera(self, camera):
+        self.camera_manager.current_camera = camera
 
-    def _connect_camera_hotplug_notifications(self):
-        try:
-            self._media_devices = QMediaDevices(self)
-            self.signal_tracker.connect(self._media_devices.videoInputsChanged, self.schedule_camera_refresh)
-        except Exception as e:
-            logger.debug(f"Could not connect camera hotplug notifications: {e}")
-
-    def _disconnect_camera_hotplug_notifications(self):
-        self.camera_refresh_timer.stop()
-        self.signal_tracker.disconnect_all()
-
-    def schedule_camera_refresh(self):
-        self._camera_refresh_retries_remaining = CAMERA_REFRESH_MAX_RETRIES
-        self.camera_refresh_timer.setInterval(CAMERA_REFRESH_SETTLE_MS)
-        self.camera_refresh_timer.start()
-
-    def _refresh_available_cameras(self):
-        logger.info("Camera device change detected; refreshing available cameras")
-        refreshed = self.refresh_camera_list(auto_switch_new=True)
-        if refreshed:
-            self._camera_refresh_retries_remaining = 0
-            return
-
-        self._camera_refresh_retries_remaining -= 1
-        self.camera_refresh_timer.setInterval(CAMERA_REFRESH_RETRY_MS)
-        self.camera_refresh_timer.start()
-
-    def _add_camera_item(self, label: str, camera: TypeSomeCamera, camera_key: CameraKey):
-        self.combo_cameras.addItem(str(label), userData=camera)
-        index = self.combo_cameras.count() - 1
-        self.combo_cameras.setItemData(index, camera_key, CAMERA_KEY_ROLE)
-
-    def _camera_key_for_index(self, index: int) -> CameraKey | None:
-        if index < 0:
-            return None
-        camera_key = self.combo_cameras.itemData(index, CAMERA_KEY_ROLE)
-        if isinstance(camera_key, tuple) and len(camera_key) == 2:
-            return camera_key
-        return None
-
-    def _current_camera_key(self) -> CameraKey | None:
-        return self._camera_key_for_index(self.combo_cameras.currentIndex())
-
-    def _index_for_camera_key(self, camera_key: CameraKey | None) -> int:
-        if camera_key is None:
-            return -1
-        for index in range(self.combo_cameras.count()):
-            if self._camera_key_for_index(index) == camera_key:
-                return index
-        return -1
-
-    def _custom_camera_items(self) -> list[tuple[str, TypeSomeCamera, CameraKey]]:
-        custom_items: list[tuple[str, TypeSomeCamera, CameraKey]] = []
-        for index in range(self.combo_cameras.count()):
-            camera_key = self._camera_key_for_index(index)
-            camera = self.combo_cameras.itemData(index)
-            if camera_key is None or camera is None or camera_key[0] == "device":
-                continue
-            custom_items.append((self.combo_cameras.itemText(index), camera, camera_key))
-        return custom_items
+    # Keep the existing camera entry points available to callers of VideoWidget.
+    def switch_camera(self, index: int):
+        return self.camera_manager.switch_camera(index)
 
     def refresh_camera_list(self, auto_switch_new: bool) -> bool:
-        previous_key = self._current_camera_key()
-        previous_device_keys = [
-            camera_key
-            for index in range(self.combo_cameras.count())
-            if (camera_key := self._camera_key_for_index(index)) and camera_key[0] == "device"
-        ]
-        custom_items = self._custom_camera_items()
-        discovered_camera_items = [
-            (str(camera_name), camera, device_camera_key(getattr(camera, "identifier", index)))
-            for index, camera_name, camera in self.get_valid_cameras()
-        ]
-        refreshed_device_keys = [camera_key for _, _, camera_key in discovered_camera_items]
-        if should_retry_empty_camera_refresh(
-            previous_device_keys=previous_device_keys,
-            refreshed_device_keys=refreshed_device_keys,
-            retries_remaining=self._camera_refresh_retries_remaining,
-        ):
-            logger.info("Camera refresh returned no physical devices; preserving current list until retry")
-            return False
+        return self.camera_manager.refresh_camera_list(auto_switch_new)
 
-        preserved_custom_keys = [camera_key for _, _, camera_key in custom_items]
-        next_camera_key = choose_camera_key_after_refresh(
-            current_key=previous_key,
-            previous_device_keys=previous_device_keys,
-            refreshed_device_keys=refreshed_device_keys,
-            preserved_custom_keys=preserved_custom_keys,
-            auto_switch_new=auto_switch_new,
-        )
+    def schedule_camera_refresh(self):
+        return self.camera_manager.schedule_camera_refresh()
 
-        self.combo_cameras.blockSignals(True)
-        self.combo_cameras.clear()
-        for label, camera, camera_key in [*discovered_camera_items, *custom_items]:
-            self._add_camera_item(label, camera, camera_key)
+    def get_valid_cameras(self):
+        return self.camera_manager.get_valid_cameras()
 
-        next_index = self._index_for_camera_key(next_camera_key)
-        if next_index < 0 and self.combo_cameras.count():
-            next_index = 0
-        if next_index >= 0:
-            self.combo_cameras.setCurrentIndex(next_index)
-        self.combo_cameras.blockSignals(False)
+    def get_cv2camera(self, index):
+        return self.camera_manager.get_cv2camera(index)
 
-        if next_index >= 0 and self.combo_cameras.itemData(next_index) is not self.current_camera:
-            self.switch_camera(next_index)
-        return True
+    def find_best_resolution(self, camera_index=0):
+        return self.camera_manager.find_best_resolution(camera_index)
+
+    def set_brightness(self, value=128, camera=None):
+        return self.camera_manager.set_brightness(value, camera)
+
+    def set_brightness_defaults(self, camera):
+        return self.camera_manager.set_brightness_defaults(camera)
+
+    def get_brightness(self, camera):
+        return self.camera_manager.get_brightness(camera)
+
+    def change_brightness(self, camera, value):
+        return self.camera_manager.change_brightness(camera, value)
 
     def stop_timer_and_stop_all_cameras(self):
         self.timer.stop()
-
-        if self.current_camera:
-            self.set_brightness_defaults(self.current_camera)
-
-        for i in range(self.combo_cameras.count()):
-            camera: TypeSomeCamera = self.combo_cameras.itemData(i)
-            if camera:
-                try:
-                    logger.debug(f"Stopping {camera}")
-                    camera.stop()
-                except SystemError as e:
-                    if "ioctl(VIDIOC_STREAMOFF) failure" in str(e):
-                        pass  # this is expected
-                    else:
-                        logger.debug(str(e))
-                except Exception as e:
-                    # if it is already closed, it gives an exception.
-                    logger.debug(str(e))
+        self.camera_manager.close()
 
     def closeEvent(self, event: QCloseEvent | None) -> None:
-        self.aboutToClose.emit(self)  # Emit the signal when the window is about to close
-        self._disconnect_camera_hotplug_notifications()
+        self.aboutToClose.emit(self)
         self.stop_timer_and_stop_all_cameras()
+        self.signal_tracker.disconnect_all()
         super().closeEvent(event)
 
-    def set_brightness(self, value=128, camera=None):
-        selected_camera = camera if camera is not None else self.combo_cameras.currentData()
-        if isinstance(selected_camera, CV2Camera):
-            self.change_brightness(selected_camera, value)
-
-    def set_brightness_defaults(self, camera: Any):
-        if camera is not None:
-            self.set_brightness(128, camera=camera)
+    def _on_camera_changed(self):
+        if self.current_camera is None:
+            return
+        b_min, b_max, _ = self.camera_manager.get_brightness(self.current_camera)
+        self.brightness_slider.setMinimum(int(b_min))
+        self.brightness_slider.setMaximum(int(b_max))
+        self.on_preset_process_checkbox(self.preset_process_checkbox.isChecked())
+        self.brightness_slider.setValue(int(b_min + (b_max - b_min) / 5))
 
     def on_change_brightness(self, value: int):
-        self.set_brightness(value)
-
-    def get_brightness(self, camera: Any) -> tuple[float, float, float]:
-        if isinstance(camera, CV2Camera) and camera._cam:
-            return 0, 255, camera._cam.get(cv2.CAP_PROP_BRIGHTNESS)
-        return 0, 255, 128
-
-    def change_brightness(self, camera: CV2Camera, value: float):
-        if camera._cam:
-            prop = cv2.CAP_PROP_BRIGHTNESS
-            old_value = camera._cam.get(prop)
-            camera._cam.set(prop, int(value))
-            new_value = camera._cam.get(prop)
-            if new_value != old_value:
-                logger.debug(f"Changed {prop} from {old_value} --> {new_value}")
+        self.camera_manager.set_brightness(value)
 
     def on_preset_process_checkbox(self, state: Any):
         self.post_process_checkbox.setChecked(self.preset_process_checkbox.isChecked())
@@ -535,114 +357,6 @@ class VideoWidget(QWidget):
         else:
             self.zoom_slider.setValue(0)
             self.brightness_slider.setValue(128)
-
-    def find_best_resolution(self, camera_index=0):
-        # Common resolutions to try
-        common_resolutions = [(1280, 720), (1024, 768), (800, 600), (640, 480)]
-
-        camera = cv2.VideoCapture(camera_index)
-        best_resolution = (0, 0)
-
-        for resolution in common_resolutions:
-            # Set camera resolution
-            camera.set(cv2.CAP_PROP_FRAME_WIDTH, resolution[0])
-            camera.set(cv2.CAP_PROP_FRAME_HEIGHT, resolution[1])
-
-            # Check if the camera accepts this resolution
-            test_width = camera.get(cv2.CAP_PROP_FRAME_WIDTH)
-            test_height = camera.get(cv2.CAP_PROP_FRAME_HEIGHT)
-
-            if (test_width, test_height) == resolution:
-                best_resolution = resolution
-                break
-
-        camera.release()
-        return best_resolution
-
-    def get_cv2camera(self, index: str | int) -> CV2Camera | None:
-        try:
-            resolution = self.find_best_resolution(index)
-            temp_camera = CV2Camera(index, resolution)
-            temp_camera.start()
-            temp_camera.stop()
-            logger.debug(f"Found CV2Camera({index}, {resolution})")
-            return temp_camera
-        except Exception as e:
-            logger.debug(f"Could not get CV2Camera({index}). {e}")
-        return None
-
-    def get_valid_cameras(self) -> list[tuple[int, str, TypeSomeCamera]]:
-        if self.camera_permission_status in {
-            CameraPermissionStatus.DENIED,
-            CameraPermissionStatus.RESTRICTED,
-        }:
-            logger.info("Camera permission denied; skipping camera discovery")
-            return []
-
-        qt_camera_devices = get_qt_camera_devices()
-        valid_cameras: list[tuple[int, str, TypeSomeCamera]] = []
-        for index, (description, identifier) in enumerate(qt_camera_devices):
-            # V4L device paths identify the same device in Qt and OpenCV. Other
-            # platforms' Qt identifiers cannot generally be opened by OpenCV.
-            source = identifier if identifier.startswith("/dev/video") else index
-            camera_key = identifier or index
-            current = self.current_camera
-            if isinstance(current, CV2Camera) and getattr(current, "identifier", None) == camera_key:
-                camera = current
-            else:
-                camera = self.get_cv2camera(source)
-            if camera:
-                camera.identifier = camera_key
-                valid_cameras.append((index, description or str(source), camera))
-
-        if not qt_camera_devices:
-            current = self.current_camera
-            if isinstance(current, CV2Camera) and getattr(current, "identifier", None) == 0:
-                camera = current
-            else:
-                camera = self.get_cv2camera(0)
-            if camera:
-                camera.identifier = 0
-                valid_cameras.append((0, "0", camera))
-
-        unique_labels = uniquify_camera_labels([name for _, name, _ in valid_cameras])
-        return [
-            (index, label, camera)
-            for (index, _, camera), label in zip(valid_cameras, unique_labels, strict=False)
-        ]
-
-    def _on_screen_capture_error(self, message: str):
-        if isinstance(self.current_camera, ScreenCamera):
-            self.label_image.setText(message)
-
-    def switch_camera(self, index: int):
-        selected_camera: TypeSomeCamera = self.combo_cameras.currentData()
-
-        self.set_brightness_defaults(self.current_camera)
-        self.on_preset_process_checkbox(False)
-        if self.current_camera:
-            try:
-                self.current_camera.stop()
-            except Exception:
-                pass
-
-        self.current_camera = selected_camera
-
-        if self.current_camera:
-            if isinstance(self.current_camera, ScreenCamera):
-                self.label_image.setText(translate("video", "Waiting for screen capture"))
-            self.current_camera.start()
-            if not isinstance(self.current_camera, ScreenCamera):
-                time.sleep(0.1)  # Add a short delay
-        else:
-            # The logic of capture is in update_frame
-            pass
-
-        b_min, b_max, b = self.get_brightness(self.current_camera)
-        self.brightness_slider.setMinimum(int(b_min))
-        self.brightness_slider.setMaximum(int(b_max))
-        self.on_preset_process_checkbox(self.preset_process_checkbox.isChecked())
-        self.brightness_slider.setValue(int(b_min + (b_max - b_min) / 5))
 
     def _on_draw_surface(self, surface: np.ndarray, barcode: BarcodeData):
         x, y, w, h = barcode.rect
@@ -719,16 +433,8 @@ class VideoWidget(QWidget):
                     f"fps: {len(self.frame_counter) / (self.frame_counter[-1] - self.frame_counter[0])}"
                 )
 
-        barcodes: list[BarcodeData] = []
-        if self.current_camera:
-            try:
-                surface = self.current_camera.get_image()
-                if surface is None:
-                    return
-            except Exception as e:
-                logger.debug(str(e))
-                return
-        else:
+        surface = self.camera_manager.get_image()
+        if surface is None:
             return
 
         crop_value = min((1 - 1 / self.zoom) / 2, 0.48)

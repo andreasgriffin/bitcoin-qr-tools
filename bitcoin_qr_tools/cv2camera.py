@@ -13,27 +13,38 @@ class CV2Camera:
         self.resolution = resolution
         self._cam = None
         self._open = False
+        self._capture_failed = False
         self.mode = mode
 
     def start(self):
         self._cam = cv2.VideoCapture(self.device_index)
 
         if not self._cam.isOpened():
+            self._cam.release()
+            self._cam = None
             raise ValueError("Could not open camera")
         self._open = True
+        self._capture_failed = False
 
     def stop(self):
-        if self._open and self._cam:
-            self._cam.release()
-            self._open = False
+        camera, self._cam = self._cam, None
+        self._open = False
+        if camera is not None:
+            camera.release()
 
     def get_image(self) -> np.ndarray:
         """Return a frame as a height-by-width NumPy array (RGB by default)."""
         if not self._open or not self._cam:
             raise ValueError("Camera must be started")
-        ret, image = self._cam.read()
+        try:
+            ret, image = self._cam.read()
+        except Exception:
+            self._capture_failed = True
+            raise
         if not ret:
+            self._capture_failed = True
             raise ValueError("Failed to capture image")
+        self._capture_failed = False
         if self.mode == "RGB":
             image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
