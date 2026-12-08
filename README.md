@@ -26,6 +26,16 @@ Run the demo with
 python demo_reader.py
 ```
 
+### Screen capture on Linux
+
+On Wayland, selecting **Screen** opens the desktop's screen-sharing dialog. Choose the
+screen or window containing the QR code and allow sharing. This requires Qt 6.8 or
+newer, the FFmpeg Qt Multimedia backend, PipeWire, and an XDG Desktop Portal with
+screencast support (such as the KDE portal). The application must use Qt's Wayland
+platform; if it starts under XWayland, restart it with `QT_QPA_PLATFORM=wayland`.
+
+On X11, the screen source captures the first monitor directly.
+
 ### Detection even in bad light contitions and bad camera
 
 ![screenshot](docs/bad-light.png)

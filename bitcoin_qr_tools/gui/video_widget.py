@@ -316,10 +316,14 @@ class VideoWidget(QWidget):
         self.timer.start(int(1000.0 / 30.0))  # 30 FPS
 
         self.refresh_camera_list(auto_switch_new=False)
-        self._add_camera_item(translate("video", "Screen"), ScreenCamera(), SCREEN_CAMERA_KEY)
+        screen_camera = ScreenCamera()
+        self.signal_tracker.connect(screen_camera.capture_error, self._on_screen_capture_error)
+        self._add_camera_item(translate("video", "Screen"), screen_camera, SCREEN_CAMERA_KEY)
 
         # signals
         self.signal_tracker.connect(self.combo_cameras.currentIndexChanged, self.switch_camera)
+        if self.current_camera is None:
+            self.switch_camera(self.combo_cameras.currentIndex())
         self._connect_camera_hotplug_notifications()
 
         signal.signal(signal.SIGTERM, self.signal_handler)
@@ -607,6 +611,10 @@ class VideoWidget(QWidget):
             for (index, _, camera), label in zip(valid_cameras, unique_labels, strict=False)
         ]
 
+    def _on_screen_capture_error(self, message: str):
+        if isinstance(self.current_camera, ScreenCamera):
+            self.label_image.setText(message)
+
     def switch_camera(self, index: int):
         selected_camera: TypeSomeCamera = self.combo_cameras.currentData()
 
@@ -621,8 +629,11 @@ class VideoWidget(QWidget):
         self.current_camera = selected_camera
 
         if self.current_camera:
+            if isinstance(self.current_camera, ScreenCamera):
+                self.label_image.setText(translate("video", "Waiting for screen capture"))
             self.current_camera.start()
-            time.sleep(0.1)  # Add a short delay
+            if not isinstance(self.current_camera, ScreenCamera):
+                time.sleep(0.1)  # Add a short delay
         else:
             # The logic of capture is in update_frame
             pass
@@ -712,6 +723,8 @@ class VideoWidget(QWidget):
         if self.current_camera:
             try:
                 surface = self.current_camera.get_image()
+                if surface is None:
+                    return
             except Exception as e:
                 logger.debug(str(e))
                 return

@@ -29,7 +29,7 @@ def test_camera_frames_are_rgb_and_keep_orientation():
     camera.stop()
 
 
-def test_screen_capture_is_rgb_and_mirrored(monkeypatch):
+def test_screen_capture_is_rgb(monkeypatch):
     bgra = np.array([[[1, 2, 3, 255], [4, 5, 6, 255]]], dtype=np.uint8)
     capture = Mock()
     capture.monitors = [None, 'monitor']
@@ -38,7 +38,11 @@ def test_screen_capture_is_rgb_and_mirrored(monkeypatch):
     context.__enter__ = Mock(return_value=capture)
     context.__exit__ = Mock(return_value=False)
     monkeypatch.setattr('bitcoin_qr_tools.screen_camera.mss.mss', lambda: context)
-    np.testing.assert_array_equal(ScreenCamera().get_image(), [[[6, 5, 4], [3, 2, 1]]])
+    monkeypatch.setattr('bitcoin_qr_tools.screen_camera._is_wayland_session', lambda: False)
+    camera = ScreenCamera()
+    camera.start()
+    np.testing.assert_array_equal(camera.get_image(), [[[3, 2, 1], [6, 5, 4]]])
+    camera.stop()
 
 
 def test_crop_uses_width_and_height_on_non_square_images():
