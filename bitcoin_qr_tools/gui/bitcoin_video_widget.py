@@ -1,7 +1,7 @@
 import logging
 
 import bdkpython as bdk
-import pygame
+import numpy as np
 from bitcoin_safe_lib.bitcoin_data.data import Data
 from bitcoin_safe_lib.bitcoin_data.utils import DecodingException
 from PyQt6 import QtWidgets
@@ -83,7 +83,7 @@ class BitcoinVideoWidget(VideoWidget):
         estimated_percent_complete = self.meta_data_handler.estimated_percent_complete()
         self.progress_bar.setValue(int((estimated_percent_complete or 0) * 100))
 
-    def _on_draw_surface(self, surface: pygame.Surface, barcode: BarcodeData):
+    def _on_draw_surface(self, surface: np.ndarray, barcode: BarcodeData):
         super()._on_draw_surface(surface, barcode)
         self.set_progress_bar()
 

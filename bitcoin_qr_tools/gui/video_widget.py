@@ -8,8 +8,6 @@ from typing import Any
 
 import cv2
 import numpy as np
-import pygame
-import pygame.camera
 from bitcoin_safe_lib.gui.qt.signal_tracker import SignalTracker
 from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtCore import Qt, pyqtSignal
@@ -35,7 +33,7 @@ from bitcoin_qr_tools.rtsp_camera import RTSPCamera
 from bitcoin_qr_tools.screen_camera import ScreenCamera
 
 from ..cv2camera import CV2Camera
-from .camera_labels import get_qt_camera_devices, resolve_camera_display_name, uniquify_camera_labels
+from .camera_labels import get_qt_camera_devices, uniquify_camera_labels
 from .camera_permission import CameraPermissionStatus, ensure_camera_permission
 
 logger = logging.getLogger(__name__)
@@ -125,7 +123,7 @@ class BarcodeData:
         return f"BarcodeData(data={self.data}, rect={self.rect})"
 
 
-TypeSomeCamera = CV2Camera | RTSPCamera | pygame.camera.Camera | ScreenCamera
+TypeSomeCamera = CV2Camera | RTSPCamera | ScreenCamera
 CameraKey = tuple[str, str | int]
 CAMERA_KEY_ROLE = Qt.ItemDataRole.UserRole + 1
 SCREEN_CAMERA_KEY: CameraKey = ("screen", "screen")
@@ -296,7 +294,6 @@ class VideoWidget(QWidget):
         self.signal_tracker.connect(action_add_rtsp_camera.triggered, self.prompt_rtsp_url)
 
         self.camera_permission_status = ensure_camera_permission()
-        pygame.camera.init()
 
         self._layout = QVBoxLayout()
         self._layout.addWidget(self.label_image)
@@ -436,7 +433,7 @@ class VideoWidget(QWidget):
         ]
         custom_items = self._custom_camera_items()
         discovered_camera_items = [
-            (str(camera_name), camera, device_camera_key(device_identifier(camera_name, index)))
+            (str(camera_name), camera, device_camera_key(getattr(camera, "identifier", index)))
             for index, camera_name, camera in self.get_valid_cameras()
         ]
         refreshed_device_keys = [camera_key for _, _, camera_key in discovered_camera_items]
@@ -501,49 +498,30 @@ class VideoWidget(QWidget):
         super().closeEvent(event)
 
     def set_brightness(self, value=128, camera=None):
-        selected_camera = self.combo_cameras.currentData()
-        if isinstance(selected_camera, (pygame.camera.Camera, CV2Camera)):
+        selected_camera = camera if camera is not None else self.combo_cameras.currentData()
+        if isinstance(selected_camera, CV2Camera):
             self.change_brightness(selected_camera, value)
 
     def set_brightness_defaults(self, camera: Any):
-        self.set_brightness(128, camera=camera)
+        if camera is not None:
+            self.set_brightness(128, camera=camera)
 
     def on_change_brightness(self, value: int):
-        selected_camera = self.combo_cameras.currentData()
-        if isinstance(selected_camera, (pygame.camera.Camera, CV2Camera)):
-            self.change_brightness(selected_camera, value)
+        self.set_brightness(value)
 
     def get_brightness(self, camera: Any) -> tuple[float, float, float]:
-        if isinstance(camera, pygame.camera.Camera):
-            _flipx, _flipy, brightness = camera.get_controls()
-            return 0, 255, brightness
-
-        elif isinstance(camera, CV2Camera) and camera._cam:
-            brightness = camera._cam.get(cv2.CAP_PROP_BRIGHTNESS)
-            return 0, 255, brightness
-
+        if isinstance(camera, CV2Camera) and camera._cam:
+            return 0, 255, camera._cam.get(cv2.CAP_PROP_BRIGHTNESS)
         return 0, 255, 128
 
-    def change_brightness(self, camera: pygame.camera.Camera | CV2Camera, value: float):
-        v = cv2.CAP_PROP_BRIGHTNESS
-
-        target_value = int(value)
-
-        if isinstance(camera, pygame.camera.Camera):
-            _flipx, _flipy, old_value = camera.get_controls()
-            camera.set_controls(False, False, target_value)
-            _flipx, _flipy, new_value = camera.get_controls()
-
+    def change_brightness(self, camera: CV2Camera, value: float):
+        if camera._cam:
+            prop = cv2.CAP_PROP_BRIGHTNESS
+            old_value = camera._cam.get(prop)
+            camera._cam.set(prop, int(value))
+            new_value = camera._cam.get(prop)
             if new_value != old_value:
-                logger.debug(f"Changed {v} from {old_value} --> {new_value}")
-
-        elif isinstance(camera, CV2Camera) and camera._cam:
-            old_value = camera._cam.get(v)
-            camera._cam.set(v, target_value)
-            new_value = camera._cam.get(v)
-
-            if new_value != old_value:
-                logger.debug(f"Changed {v} from {old_value} --> {new_value}")
+                logger.debug(f"Changed {prop} from {old_value} --> {new_value}")
 
     def on_preset_process_checkbox(self, state: Any):
         self.post_process_checkbox.setChecked(self.preset_process_checkbox.isChecked())
@@ -577,19 +555,7 @@ class VideoWidget(QWidget):
         camera.release()
         return best_resolution
 
-    def get_pygame_camera(self, camera_name: str | int, index) -> pygame.camera.Camera | None:
-        try:
-            resolution = self.find_best_resolution(index)
-            temp_camera = pygame.camera.Camera(camera_name, resolution)
-            temp_camera.start()
-            temp_camera.stop()
-            logger.debug(f"Found pygame.camera.Camera({camera_name}, {resolution})")
-            return temp_camera
-        except Exception as e:
-            logger.debug(f"Could not get  pygame.camera.Camera({camera_name}). {e} ")
-        return None
-
-    def get_cv2camera(self, index: int) -> CV2Camera | None:
+    def get_cv2camera(self, index: str | int) -> CV2Camera | None:
         try:
             resolution = self.find_best_resolution(index)
             temp_camera = CV2Camera(index, resolution)
@@ -598,13 +564,8 @@ class VideoWidget(QWidget):
             logger.debug(f"Found CV2Camera({index}, {resolution})")
             return temp_camera
         except Exception as e:
-            logger.debug(f"Could not get  CV2Camera({index}). {e} ")
-
+            logger.debug(f"Could not get CV2Camera({index}). {e}")
         return None
-
-    def _get_camera(self, camera_name: str | int, index: int) -> TypeSomeCamera | None:
-        # default is opencv, since  pygame doesnt work on mac
-        return self.get_cv2camera(index) or self.get_pygame_camera(camera_name, index)
 
     def get_valid_cameras(self) -> list[tuple[int, str, TypeSomeCamera]]:
         if self.camera_permission_status in {
@@ -614,32 +575,37 @@ class VideoWidget(QWidget):
             logger.info("Camera permission denied; skipping camera discovery")
             return []
 
-        valid_cameras: list[tuple[int, str, TypeSomeCamera]] = []
-        pygame_camera_names = list(pygame.camera.list_cameras())
         qt_camera_devices = get_qt_camera_devices()
+        valid_cameras: list[tuple[int, str, TypeSomeCamera]] = []
+        for index, (description, identifier) in enumerate(qt_camera_devices):
+            # V4L device paths identify the same device in Qt and OpenCV. Other
+            # platforms' Qt identifiers cannot generally be opened by OpenCV.
+            source = identifier if identifier.startswith("/dev/video") else index
+            camera_key = identifier or index
+            current = self.current_camera
+            if isinstance(current, CV2Camera) and getattr(current, "identifier", None) == camera_key:
+                camera = current
+            else:
+                camera = self.get_cv2camera(source)
+            if camera:
+                camera.identifier = camera_key
+                valid_cameras.append((index, description or str(source), camera))
 
-        for index, camera_name in enumerate(pygame_camera_names):
-            temp_camera = self._get_camera(camera_name, index)
-            if temp_camera:
-                display_name = resolve_camera_display_name(index, camera_name, qt_camera_devices)
-                valid_cameras.append((index, display_name, temp_camera))
+        if not qt_camera_devices:
+            current = self.current_camera
+            if isinstance(current, CV2Camera) and getattr(current, "identifier", None) == 0:
+                camera = current
+            else:
+                camera = self.get_cv2camera(0)
+            if camera:
+                camera.identifier = 0
+                valid_cameras.append((0, "0", camera))
 
-        if not valid_cameras:
-            temp_camera = self._get_camera(0, 0)
-            if temp_camera:
-                display_name = resolve_camera_display_name(0, 0, qt_camera_devices)
-                valid_cameras.append((0, display_name, temp_camera))
-
-        if valid_cameras:
-            unique_labels = uniquify_camera_labels([camera_name for _, camera_name, _ in valid_cameras])
-            valid_cameras = [
-                (index, unique_label, camera)
-                for (index, _camera_name, camera), unique_label in zip(
-                    valid_cameras, unique_labels, strict=False
-                )
-            ]
-
-        return valid_cameras
+        unique_labels = uniquify_camera_labels([name for _, name, _ in valid_cameras])
+        return [
+            (index, label, camera)
+            for (index, _, camera), label in zip(valid_cameras, unique_labels, strict=False)
+        ]
 
     def switch_camera(self, index: int):
         selected_camera: TypeSomeCamera = self.combo_cameras.currentData()
@@ -667,72 +633,35 @@ class VideoWidget(QWidget):
         self.on_preset_process_checkbox(self.preset_process_checkbox.isChecked())
         self.brightness_slider.setValue(int(b_min + (b_max - b_min) / 5))
 
-    def _numpy_to_surface(self, numpy_image: np.ndarray) -> pygame.Surface:
-        # Convert numpy image (RGB) to pygame surface
-        return pygame.surfarray.make_surface(numpy_image.transpose((1, 0, 2)))
-
-    def _on_draw_surface(self, surface: pygame.Surface, barcode: BarcodeData):
+    def _on_draw_surface(self, surface: np.ndarray, barcode: BarcodeData):
         x, y, w, h = barcode.rect
-        pygame.draw.rect(surface, (0, 255, 0), (x, y, w, h), 2)
+        cv2.rectangle(surface, (x, y), (x + w - 1, y + h - 1), (0, 255, 0), 2)
 
-    def _draw_scan_animation_frame(self, surface: pygame.Surface):
-        # Define the color of the line (green)
-        color = (0, 255, 0)  # RGB for green
-        self.scan_animation_position -= int(surface.get_height() / 64)
-
-        # Define the thickness of the line
-        thickness = 5
-
-        # the camera image has inverted x/y axis, so height and width are also flipped
-        current_position = self.scan_animation_position % surface.get_height()
-        if current_position < 0:
-            current_position += surface.get_height() if current_position != 0 else 0
-
-        start_point = (0, current_position)
-        end_point = (surface.get_width(), current_position)
-
-        # Draw the line on the Pygame surface
-        pygame.draw.line(surface, color, start_point, end_point, thickness)
-        self.scan_animation_position = current_position
+    def _draw_scan_animation_frame(self, surface: np.ndarray):
+        height, width = surface.shape[:2]
+        self.scan_animation_position = (self.scan_animation_position - max(1, height // 64)) % height
+        cv2.line(
+            surface, (0, self.scan_animation_position), (width - 1, self.scan_animation_position),
+            (0, 255, 0), 5
+        )
 
     @staticmethod
     def crop(
-        image_surface: pygame.Surface, left: float, right: float, top: float, bottom: float
-    ) -> pygame.Surface:
-        """
-        Crop the image based on the specified proportions from each edge using Pygame.
-
-        :param image_surface: The full image as a pygame.Surface.
-        :param left: Proportion of the width to crop from the left.
-        :param right: Proportion of the width to crop from the right.
-        :param top: Proportion of the height to crop from the top.
-        :param bottom: Proportion of the height to crop from the bottom.
-        :return: Cropped image as a pygame.Surface.
-        """
-        w, h = image_surface.get_size()
-        left_idx = int(w * left)
-        right_idx = int(w * (1 - right))
-        top_idx = int(h * top)
-        bottom_idx = int(h * (1 - bottom))
-
-        # Ensure the indices are within the image dimensions
-        left_idx = max(left_idx, 0)
-        right_idx = min(right_idx, w)
-        top_idx = max(top_idx, 0)
-        bottom_idx = min(bottom_idx, h)
-
-        # Define the rectangle for the subsurface
-        rect = pygame.Rect(left_idx, top_idx, right_idx - left_idx, bottom_idx - top_idx)
-
-        # Return the subsurface
-        return image_surface.subsurface(rect)
+        image_surface: np.ndarray, left: float, right: float, top: float, bottom: float
+    ) -> np.ndarray:
+        """Crop proportions from the edges of an RGB frame."""
+        h, w = image_surface.shape[:2]
+        left_idx = max(int(w * left), 0)
+        right_idx = min(int(w * (1 - right)), w)
+        top_idx = max(int(h * top), 0)
+        bottom_idx = min(int(h * (1 - bottom)), h)
+        return image_surface[top_idx:bottom_idx, left_idx:right_idx]
 
     def get_barcodes(self, array: np.ndarray) -> list[BarcodeData]:
         if self.pyzbar:
             decoded_codes = self.pyzbar.decode(array)
             return [BarcodeData(data=decoded.data, rect=decoded.rect) for decoded in decoded_codes]
         elif self.cv2:
-            array = self.cv2.transpose(array)
             array = self.cv2.cvtColor(array, self.cv2.COLOR_RGB2BGR)
             # Use OpenCV's QRCodeDetector to detect and decode the QR code.
             detector = self.cv2.QRCodeDetector()
@@ -747,7 +676,7 @@ class VideoWidget(QWidget):
                     points = points[0]  # Points are returned in a nested array.
 
                     # Calculate the bounding rectangle using the points.
-                    y, x, w, h = self.cv2.boundingRect(points.astype(np.int32))
+                    x, y, w, h = self.cv2.boundingRect(points.astype(np.int32))
                     rect = (x, y, w, h)  # Store the rectangle as a tuple
 
                     barcode = BarcodeData(val.encode(), rect)
@@ -797,12 +726,11 @@ class VideoWidget(QWidget):
             crop_value,
             crop_value,
         )
-        array = array_original = pygame.surfarray.array3d(surface)
+        array_original = np.ascontiguousarray(surface)
         if self.post_process_checkbox.isChecked():
-            array = preprocess_for_qr_detection(array_original.copy())
-            surface = pygame.surfarray.make_surface(array)
-        surface = pygame.transform.flip(surface, False, True)
-        surface = pygame.transform.rotate(surface, -90)
+            surface = preprocess_for_qr_detection(array_original.copy())
+        else:
+            surface = array_original.copy()
 
         def transform_and_detect(values: tuple[int, int] | None) -> list[BarcodeData]:
             if values is None:
@@ -839,15 +767,13 @@ class VideoWidget(QWidget):
         else:
             self._draw_scan_animation_frame(surface)
 
-        surface = pygame.transform.flip(surface, False, True)
-
         self.showSurface(surface, scale_to=(640, 480))
 
         if selected_barcode:
             self.signal_raw_qr_data.emit(selected_barcode.data)
 
-    def showSurface(self, surface: pygame.Surface, scale_to=(640, 480)):
-        array3d = pygame.surfarray.array3d(surface)
+    def showSurface(self, surface: np.ndarray, scale_to=(640, 480)):
+        array3d = np.ascontiguousarray(surface)
         height, width, _ = array3d.shape
         bytes_per_line = 3 * width
         q_image = QtGui.QImage(array3d.data, width, height, bytes_per_line, QtGui.QImage.Format.Format_RGB888)

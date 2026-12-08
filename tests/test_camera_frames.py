@@ -1,0 +1,123 @@
+from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import cv2
+import numpy as np
+import segno
+from PIL import Image
+
+from bitcoin_qr_tools.cv2camera import CV2Camera
+from bitcoin_qr_tools.gui.camera_permission import CameraPermissionStatus
+from bitcoin_qr_tools.gui.video_widget import VideoWidget
+from bitcoin_qr_tools.rtsp_camera import RTSPCamera
+from bitcoin_qr_tools.screen_camera import ScreenCamera
+
+
+def test_camera_frames_are_rgb_and_keep_orientation():
+    bgr = np.array([[[1, 2, 3], [4, 5, 6]], [[7, 8, 9], [10, 11, 12]]], dtype=np.uint8)
+    capture = Mock()
+    capture.read.return_value = (True, bgr)
+    camera = CV2Camera()
+    camera._cam, camera._open = capture, True
+    np.testing.assert_array_equal(camera.get_image(), bgr[:, :, ::-1])
+    camera.stop()
+
+    camera = RTSPCamera('rtsp://example')
+    camera._cam, camera._open = capture, True
+    np.testing.assert_array_equal(camera.get_image(), bgr[:, ::-1, ::-1])
+    camera.stop()
+
+
+def test_screen_capture_is_rgb_and_mirrored(monkeypatch):
+    bgra = np.array([[[1, 2, 3, 255], [4, 5, 6, 255]]], dtype=np.uint8)
+    capture = Mock()
+    capture.monitors = [None, 'monitor']
+    capture.grab.return_value = bgra
+    context = Mock()
+    context.__enter__ = Mock(return_value=capture)
+    context.__exit__ = Mock(return_value=False)
+    monkeypatch.setattr('bitcoin_qr_tools.screen_camera.mss.mss', lambda: context)
+    np.testing.assert_array_equal(ScreenCamera().get_image(), [[[6, 5, 4], [3, 2, 1]]])
+
+
+def test_crop_uses_width_and_height_on_non_square_images():
+    image = np.arange(10 * 20 * 3).reshape(10, 20, 3)
+    np.testing.assert_array_equal(VideoWidget.crop(image, .1, .2, .2, .3), image[2:7, 2:16])
+
+
+def test_opencv_qr_detection_and_overlay_coordinates():
+    buf = BytesIO()
+    segno.make('bitcoin:example', micro=False).save(buf, kind='png', scale=5, border=4)
+    qr = np.asarray(Image.open(buf).convert('RGB'))
+    frame = np.full((250, 400, 3), 255, dtype=np.uint8)
+    h, w = qr.shape[:2]
+    frame[30:30 + h, 170:170 + w] = qr
+    scanner = SimpleNamespace(pyzbar=None, cv2=cv2)
+    result = VideoWidget.get_barcodes(scanner, frame)
+    assert len(result) == 1
+    assert result[0].data == b'bitcoin:example'
+    x, y, width, height = result[0].rect
+    assert 170 <= x < 170 + w and 30 <= y < 30 + h
+    VideoWidget._on_draw_surface(scanner, frame, result[0])
+    np.testing.assert_array_equal(frame[y, x], [0, 255, 0])
+    assert width > 0 and height > 0
+
+
+def test_qt_camera_discovery_preserves_device_identity_and_reuses_open_camera(monkeypatch):
+    monkeypatch.setattr('bitcoin_qr_tools.gui.video_widget.get_qt_camera_devices', lambda: [
+        ('Webcam', '/dev/video4'), ('Webcam', '/dev/video9')
+    ])
+    current = CV2Camera('/dev/video4')
+    current.identifier = '/dev/video4'
+    open_camera = Mock(side_effect=lambda source: CV2Camera(source))
+    widget = SimpleNamespace(camera_permission_status=CameraPermissionStatus.AUTHORIZED,
+                             current_camera=current, get_cv2camera=open_camera)
+    devices = VideoWidget.get_valid_cameras(widget)
+    assert [(index, label, camera.identifier) for index, label, camera in devices] == [
+        (0, 'Webcam (1)', '/dev/video4'), (1, 'Webcam (2)', '/dev/video9')
+    ]
+    assert devices[0][2] is current
+    open_camera.assert_called_once_with('/dev/video9')
+
+
+def test_denied_camera_permission_skips_discovery(monkeypatch):
+    discover = Mock()
+    monkeypatch.setattr('bitcoin_qr_tools.gui.video_widget.get_qt_camera_devices', discover)
+    widget = SimpleNamespace(camera_permission_status=CameraPermissionStatus.DENIED)
+    assert VideoWidget.get_valid_cameras(widget) == []
+    discover.assert_not_called()
+
+
+def test_update_frame_detects_and_displays_qr_without_changing_frame_orientation():
+    from collections import deque
+    import time
+
+    buf = BytesIO()
+    segno.make('bitcoin:example', micro=False).save(buf, kind='png', scale=5, border=4)
+    qr = np.asarray(Image.open(buf).convert('RGB'))
+    frame = np.full((250, 400, 3), 255, dtype=np.uint8)
+    h, w = qr.shape[:2]
+    frame[30:30 + h, 170:170 + w] = qr
+
+    class Scanner:
+        crop = staticmethod(VideoWidget.crop)
+        get_barcodes = VideoWidget.get_barcodes
+        _on_draw_surface = VideoWidget._on_draw_surface
+        _draw_scan_animation_frame = VideoWidget._draw_scan_animation_frame
+
+    scanner = Scanner()
+    scanner.current_camera = SimpleNamespace(get_image=lambda: frame)
+    scanner.pyzbar, scanner.cv2 = None, cv2
+    scanner.frame_counter, scanner.last_display_fps = deque(maxlen=5000), time.time()
+    scanner.zoom = 1
+    scanner.post_process_checkbox = SimpleNamespace(isChecked=lambda: False)
+    scanner.detection_variants, scanner.max_workers = [None], 1
+    scanner.signal_raw_qr_data = SimpleNamespace(emit=Mock())
+    scanner.showSurface = Mock()
+    VideoWidget.update_frame(scanner)
+    scanner.signal_raw_qr_data.emit.assert_called_once_with(b'bitcoin:example')
+    rendered = scanner.showSurface.call_args.args[0]
+    assert rendered.shape == frame.shape
+    x, y, _, _ = scanner.last_selected_barcode.rect
+    np.testing.assert_array_equal(rendered[y, x], [0, 255, 0])
