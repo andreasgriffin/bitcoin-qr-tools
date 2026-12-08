@@ -38,11 +38,9 @@ On X11, the screen source captures the first monitor directly.
 
 ### QR detection
 
-The scanner uses ZXing-C++ on the original frame by default. To try the more
-CPU-intensive parallel image transformations, enable **Settings → Use multiple
-image transforms for detection**. To configure this in code, call
-`widget.set_enhanced_detection(True)` or `widget.set_detection_config(...)`.
-The benchmark in `tools/benchmark_qr_detection.py` compares these approaches.
+The scanner uses ZXing-C++ on the original frame and several transformed
+variants in parallel to improve detection in difficult conditions. The
+benchmark in `tools/benchmark_qr_detection.py` compares detection workloads.
 
 ### Detection even in bad light contitions and bad camera
 

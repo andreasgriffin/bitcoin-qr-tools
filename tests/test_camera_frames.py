@@ -139,6 +139,7 @@ def test_update_frame_detects_and_displays_qr_without_changing_frame_orientation
     class Scanner:
         crop = staticmethod(VideoWidget.crop)
         get_barcodes = VideoWidget.get_barcodes
+        detect_barcodes = VideoWidget.detect_barcodes
         _on_draw_surface = VideoWidget._on_draw_surface
         _draw_scan_animation_frame = VideoWidget._draw_scan_animation_frame
 
@@ -147,7 +148,6 @@ def test_update_frame_detects_and_displays_qr_without_changing_frame_orientation
     scanner.frame_counter, scanner.last_display_fps = deque(maxlen=5000), time.time()
     scanner.zoom = 1
     scanner.post_process_checkbox = SimpleNamespace(isChecked=lambda: False)
-    scanner.detection_variants, scanner.max_workers = [None], 1
     scanner.signal_raw_qr_data = SimpleNamespace(emit=Mock())
     scanner.showSurface = Mock()
     VideoWidget.update_frame(scanner)
@@ -166,38 +166,16 @@ def test_zxing_preserves_binary_qr_payload():
     assert VideoWidget.get_barcodes(SimpleNamespace(), frame)[0].data == payload
 
 
-def test_detection_switch_configures_single_or_parallel_pass():
-    from bitcoin_qr_tools.gui.video_widget import DEFAULT_DETECTION_VARIANTS, ENHANCED_DETECTION_VARIANTS
+def test_detection_runs_original_and_transformed_frames_in_thread_pool(monkeypatch):
+    from bitcoin_qr_tools.gui.video_widget import DETECTION_MAX_WORKERS, DETECTION_VARIANTS
 
-    class Scanner:
-        set_detection_config = VideoWidget.set_detection_config
-        set_enhanced_detection = VideoWidget.set_enhanced_detection
+    frame = np.zeros((50, 50, 3), dtype=np.uint8)
+    scanner = SimpleNamespace(get_barcodes=Mock(return_value=[]))
+    executor = Mock(side_effect=lambda func, variants, max_workers: [func(variant) for variant in variants])
+    monkeypatch.setattr("bitcoin_qr_tools.gui.video_widget.threaded_list", executor)
 
-    scanner = Scanner()
-    scanner.set_enhanced_detection(True)
-    assert scanner.detection_variants == ENHANCED_DETECTION_VARIANTS
-    assert scanner.max_workers == 3
-    scanner.set_enhanced_detection(False)
-    assert scanner.detection_variants == DEFAULT_DETECTION_VARIANTS == [None]
-
-
-def test_single_pass_skips_thread_pool(monkeypatch):
-    from collections import deque
-    import time
-
-    monkeypatch.setattr("bitcoin_qr_tools.gui.video_widget.threaded_list", Mock(side_effect=AssertionError))
-    scanner = SimpleNamespace(
-        frame_counter=deque(maxlen=5000),
-        last_display_fps=time.time(),
-        zoom=1,
-        camera_manager=SimpleNamespace(get_image=lambda: np.zeros((20, 30, 3), dtype=np.uint8)),
-        crop=VideoWidget.crop,
-        post_process_checkbox=SimpleNamespace(isChecked=lambda: False),
-        get_barcodes=Mock(return_value=[]),
-        detection_variants=[None],
-        max_workers=None,
-        _draw_scan_animation_frame=Mock(),
-        showSurface=Mock(),
-    )
-    VideoWidget.update_frame(scanner)
-    scanner.get_barcodes.assert_called_once()
+    assert VideoWidget.detect_barcodes(scanner, frame) == []
+    assert executor.call_args.args[1] == DETECTION_VARIANTS
+    assert executor.call_args.kwargs["max_workers"] == DETECTION_MAX_WORKERS
+    assert scanner.get_barcodes.call_count == len(DETECTION_VARIANTS)
+    np.testing.assert_array_equal(scanner.get_barcodes.call_args_list[0].args[0], frame)

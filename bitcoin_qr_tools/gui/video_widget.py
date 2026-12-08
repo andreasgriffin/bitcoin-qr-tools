@@ -74,33 +74,14 @@ from .camera_manager import (
 logger = logging.getLogger(__name__)
 
 DetectionVariant = tuple[int, int] | None
-FULL_DETECTION_VARIANTS = [
-    None,
-    (5, 11),
-    (5, 21),
-    (3, 11),
-    (9, 31),
-    (11, 35),
-    (7, 21),
-]
-DEFAULT_DETECTION_VARIANTS = [None]
-ENHANCED_DETECTION_VARIANTS = [None, (5, 11), (5, 21), (11, 35)]
-DEFAULT_DETECTION_MAX_WORKERS = 3
+DETECTION_VARIANTS: list[DetectionVariant] = [None, (5, 11), (5, 21), (11, 35)]
+DETECTION_MAX_WORKERS = 3
 
 
 def threaded_list(f, args, max_workers=None):
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         res = [executor.submit(f, arg) for arg in args]
     return [r.result() for r in res]
-
-
-def normalize_detection_variants(variants):
-    if variants is None:
-        return list(DEFAULT_DETECTION_VARIANTS)
-    normalized = list(variants)
-    if not normalized:
-        return [None]
-    return normalized
 
 
 def preprocess_for_qr_detection(
@@ -166,8 +147,6 @@ class VideoWidget(QWidget):
         self.last_display_fps = time.time()
         self.scan_animation_position = 0
         self.last_selected_barcode: BarcodeData | None = None
-        self.detection_variants = normalize_detection_variants(None)
-        self.max_workers = DEFAULT_DETECTION_MAX_WORKERS
         self.signal_tracker = SignalTracker()
         self.label_image = QLabel()
         self.label_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -245,13 +224,6 @@ class VideoWidget(QWidget):
         menu.addAction(action_show_camera_controls)
         action_show_camera_controls.setCheckable(True)
         self.signal_tracker.connect(action_show_camera_controls.triggered, self.middle_widget.setVisible)
-
-        action_enhanced_detection = QAction(
-            translate("video", "Use multiple image transforms for detection"), self
-        )
-        action_enhanced_detection.setCheckable(True)
-        self.signal_tracker.connect(action_enhanced_detection.toggled, self.set_enhanced_detection)
-        menu.addAction(action_enhanced_detection)
 
         action_add_rtsp_camera = QAction(translate("video", "Add RTSP Camera"), self)
         menu.addAction(action_add_rtsp_camera)
@@ -408,20 +380,31 @@ class VideoWidget(QWidget):
             barcodes.append(BarcodeData(result.bytes, rect))
         return barcodes
 
-    def set_enhanced_detection(self, enabled: bool) -> None:
-        self.set_detection_config(ENHANCED_DETECTION_VARIANTS if enabled else DEFAULT_DETECTION_VARIANTS)
+    def detect_barcodes(self, array_original: np.ndarray) -> list[BarcodeData]:
+        def transform_and_detect(values: tuple[int, int] | None) -> list[BarcodeData]:
+            if values is None:
+                return self.get_barcodes(array_original)
+            gauss_kernel_size, thres = values
+            try:
+                return self.get_barcodes(
+                    preprocess_for_qr_detection(
+                        array_original.copy(), gauss_kernel_size=gauss_kernel_size, threshold_blockSize=thres
+                    )
+                )
+            except Exception:
+                return []
 
-    def set_detection_config(self, detection_variants=None, max_workers: int | None = None) -> None:
-        self.detection_variants = normalize_detection_variants(detection_variants)
-        if max_workers is not None:
-            self.max_workers = max_workers
-        elif self.detection_variants == list(ENHANCED_DETECTION_VARIANTS):
-            self.max_workers = DEFAULT_DETECTION_MAX_WORKERS
-        else:
-            self.max_workers = None
+        list_of_barcodes = threaded_list(
+            transform_and_detect, DETECTION_VARIANTS, max_workers=DETECTION_MAX_WORKERS
+        )
+        barcodes = sum(list_of_barcodes, [])
+        if barcodes:
+            logger.debug(
+                "Found barcodes with parameters "
+                f"{[argument for barcodes, argument in zip(list_of_barcodes, DETECTION_VARIANTS, strict=False) if barcodes]}"
+            )
 
-    def get_detection_config(self):
-        return list(self.detection_variants), self.max_workers
+        return barcodes
 
     def update_frame(self):
         self.last_selected_barcode = None
@@ -451,31 +434,7 @@ class VideoWidget(QWidget):
         else:
             surface = array_original.copy()
 
-        def transform_and_detect(values: tuple[int, int] | None) -> list[BarcodeData]:
-            if values is None:
-                return self.get_barcodes(array_original)
-            gauss_kernel_size, thres = values
-            try:
-                return self.get_barcodes(
-                    preprocess_for_qr_detection(
-                        array_original.copy(), gauss_kernel_size=gauss_kernel_size, threshold_blockSize=thres
-                    )
-                )
-            except Exception:
-                return []
-
-        if self.detection_variants == [None]:
-            list_of_barcodes = [self.get_barcodes(array_original)]
-        else:
-            list_of_barcodes = threaded_list(
-                transform_and_detect, self.detection_variants, max_workers=self.max_workers
-            )
-        barcodes = sum(list_of_barcodes, [])
-        if barcodes:
-            logger.debug(
-                "Found barcodes with parameters "
-                f"{[argument for barcodes, argument in zip(list_of_barcodes, self.detection_variants, strict=False) if barcodes]}"
-            )
+        barcodes = self.detect_barcodes(array_original)
 
         sorted_barcodes = sorted(barcodes, key=lambda item: len(item.data), reverse=True)
         # only show the 1. barcode (with the longest data)

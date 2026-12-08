@@ -15,8 +15,7 @@ from PyQt6 import QtCore, QtWidgets
 from bitcoin_safe_lib.bitcoin_data.data import Data
 from bitcoin_qr_tools.gui.video_widget import (
     BarcodeData,
-    DEFAULT_DETECTION_VARIANTS,
-    FULL_DETECTION_VARIANTS,
+    DETECTION_VARIANTS,
     DetectionVariant,
     preprocess_for_qr_detection,
     threaded_list,
@@ -104,7 +103,7 @@ def parse_config(spec: str) -> BenchmarkConfig:
 
 
 def default_configs() -> list[BenchmarkConfig]:
-    default_variants = list(FULL_DETECTION_VARIANTS)
+    default_variants = [None, (5, 11), (5, 21), (3, 11), (9, 31), (11, 35), (7, 21)]
     return [
         BenchmarkConfig("raw-only", [None], 1),
         BenchmarkConfig("raw-plus-1", [None, (5, 11)], 1),
@@ -173,7 +172,7 @@ def is_expected_success(
 
 class BarcodeScanner:
     def __init__(self):
-        self.detection_variants = list(DEFAULT_DETECTION_VARIANTS)
+        self.detection_variants = list(DETECTION_VARIANTS)
         self.max_workers = None
 
     def set_detection_config(
@@ -182,7 +181,7 @@ class BarcodeScanner:
         max_workers: int | None = None,
     ) -> None:
         self.detection_variants = (
-            list(DEFAULT_DETECTION_VARIANTS) if detection_variants is None else list(detection_variants)
+            list(DETECTION_VARIANTS) if detection_variants is None else list(detection_variants)
         )
         self.max_workers = max_workers
 
@@ -271,6 +270,7 @@ class CameraBenchmarkWidget(VideoWidget):
         camera_index: int | None,
         close_on_finish: bool = True,
     ):
+        self.scanner = BarcodeScanner()
         self.configs = configs
         self.duration_s = duration_s
         self.rounds = rounds
@@ -310,7 +310,7 @@ class CameraBenchmarkWidget(VideoWidget):
 
     def _start_current_config(self) -> None:
         config = self.active_config
-        self.set_detection_config(detection_variants=config.variants, max_workers=config.workers)
+        self.scanner.set_detection_config(detection_variants=config.variants, max_workers=config.workers)
         self._scan_times_ms = []
         self._successes = 0
         self._last_scan_ms = 0.0
@@ -386,6 +386,10 @@ class CameraBenchmarkWidget(VideoWidget):
             )
         if self.close_on_finish:
             QtCore.QTimer.singleShot(0, self.close)
+
+    def detect_barcodes(self, array_original: np.ndarray) -> list[BarcodeData]:
+        barcodes, _ = self.scanner.detect_with_variants(array_original)
+        return barcodes
 
     def update_frame(self):
         if self._finished:
