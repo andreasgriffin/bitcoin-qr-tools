@@ -183,45 +183,73 @@ def test_space_toggles_recording_indicator_and_capture(tmp_path, monkeypatch):
     assert len(list(tmp_path.glob("*.png"))) == 1
 
 
-def test_opencv_camera_requests_largest_reported_mode(monkeypatch):
-    from unittest.mock import Mock
+def test_opencv_camera_requests_selected_resolution():
+    from unittest.mock import Mock, call
 
     import cv2
-    from PyQt6.QtCore import QSize
 
     from bitcoin_qr_tools.cv2camera import CV2Camera
-    from capture_qr_images import choose_largest_camera_mode
+    from capture_qr_images import set_camera_resolution
 
-    sizes = [QSize(640, 480), QSize(1920, 1080), QSize(1280, 720)]
-    formats = [SimpleNamespace(resolution=lambda size=size: size) for size in sizes]
-    device = SimpleNamespace(id=lambda: b"/dev/video9", videoFormats=lambda: formats)
-    monkeypatch.setattr("capture_qr_images.QMediaDevices", SimpleNamespace(videoInputs=lambda: [device]))
-    dimensions = {cv2.CAP_PROP_FRAME_WIDTH: 640, cv2.CAP_PROP_FRAME_HEIGHT: 480}
-    capture = Mock()
-    capture.get.side_effect = lambda prop: dimensions[prop]
-    capture.set.side_effect = lambda prop, value: dimensions.__setitem__(prop, value) or True
     camera = CV2Camera("/dev/video9")
-    camera._cam = capture
-    choose_largest_camera_mode(camera)
-    assert dimensions == {cv2.CAP_PROP_FRAME_WIDTH: 1920, cv2.CAP_PROP_FRAME_HEIGHT: 1080}
+    camera._cam = Mock()
+    set_camera_resolution(camera, 800, 600)
+    camera._cam.set.assert_has_calls(
+        [call(cv2.CAP_PROP_FRAME_WIDTH, 800), call(cv2.CAP_PROP_FRAME_HEIGHT, 600)]
+    )
 
 
-def test_qt_camera_requests_largest_reported_mode():
+def test_qt_camera_selects_closest_resolution_and_fastest_format():
     from unittest.mock import Mock
 
     from PyQt6.QtCore import QSize
 
     from bitcoin_qr_tools.gui.qt_camera import QtCamera
-    from capture_qr_images import choose_largest_camera_mode
+    from capture_qr_images import set_camera_resolution
 
     small = SimpleNamespace(resolution=lambda: QSize(640, 480), maxFrameRate=lambda: 30)
-    large = SimpleNamespace(resolution=lambda: QSize(1920, 1080), maxFrameRate=lambda: 30)
+    medium_slow = SimpleNamespace(resolution=lambda: QSize(800, 600), maxFrameRate=lambda: 10)
+    medium_fast = SimpleNamespace(resolution=lambda: QSize(800, 600), maxFrameRate=lambda: 30)
+    huge = SimpleNamespace(resolution=lambda: QSize(3840, 2160), maxFrameRate=lambda: 30)
     camera = QtCamera.__new__(QtCamera)
-    camera.device = SimpleNamespace(videoFormats=lambda: [small, large])
+    camera.device = SimpleNamespace(videoFormats=lambda: [small, medium_slow, huge, medium_fast])
     camera._camera = Mock()
     camera._frame = np.zeros((1, 1, 3), dtype=np.uint8)
-    choose_largest_camera_mode(camera)
+    set_camera_resolution(camera, 800, 600)
     camera._camera.stop.assert_called_once()
-    camera._camera.setCameraFormat.assert_called_once_with(large)
+    camera._camera.setCameraFormat.assert_called_once_with(medium_fast)
     camera._camera.start.assert_called_once()
     assert camera._frame is None
+    set_camera_resolution(camera, 1024, 768)
+    assert camera._camera.setCameraFormat.call_args.args[0] is medium_fast
+
+
+def test_resolution_control_applies_changes_to_camera(tmp_path, monkeypatch):
+    from unittest.mock import Mock, call
+
+    import cv2
+    from PyQt6.QtWidgets import QApplication
+
+    from bitcoin_qr_tools.cv2camera import CV2Camera
+    from capture_qr_images import CAMERA_RESOLUTIONS, CaptureWindow
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication([])
+    camera = CV2Camera(0)
+    camera._cam = Mock()
+    manager = Mock()
+    manager.current_camera = camera
+    monkeypatch.setattr("capture_qr_images.CameraManager", lambda selector, parent: manager)
+    window = CaptureWindow(tmp_path)
+    window.timer.stop()
+    assert window.resolution.currentData() == (800, 600)
+    camera._cam.set.assert_has_calls(
+        [call(cv2.CAP_PROP_FRAME_WIDTH, 800), call(cv2.CAP_PROP_FRAME_HEIGHT, 600)]
+    )
+    window.resolution.setCurrentIndex(CAMERA_RESOLUTIONS.index((1280, 720)))
+    assert camera._cam.set.call_args_list[-2:] == [
+        call(cv2.CAP_PROP_FRAME_WIDTH, 1280),
+        call(cv2.CAP_PROP_FRAME_HEIGHT, 720),
+    ]
+    window.close()
+    assert app is not None

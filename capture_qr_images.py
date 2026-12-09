@@ -12,7 +12,6 @@ import numpy as np
 from PIL import Image
 from PyQt6.QtCore import QEvent, QObject, Qt, QTimer
 from PyQt6.QtGui import QCloseEvent, QImage, QKeyEvent, QKeySequence, QPixmap, QShortcut
-from PyQt6.QtMultimedia import QMediaDevices
 from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -25,7 +24,6 @@ from PyQt6.QtWidgets import (
 )
 
 from bitcoin_qr_tools.cv2camera import CV2Camera
-from bitcoin_qr_tools.gui.camera_labels import _decode_qt_camera_id
 from bitcoin_qr_tools.gui.camera_manager import CameraManager
 from bitcoin_qr_tools.gui.qt_camera import QtCamera
 from bitcoin_qr_tools.screen_camera import ScreenCamera
@@ -53,61 +51,33 @@ def save_frame(frame: np.ndarray, output_dir: Path, captured_at: datetime | None
         return path
 
 
-def choose_largest_camera_mode(camera: CV2Camera | QtCamera) -> None:
-    """Request the largest reported camera mode; the actual frame size is shown in the window."""
+# Start with a modest increase over 640 × 480 to avoid expensive full-resolution capture.
+DEFAULT_RESOLUTION = (800, 600)
+CAMERA_RESOLUTIONS = [(640, 480), (800, 600), (1024, 768), (1280, 720), (1280, 960), (1920, 1080)]
+
+
+def set_camera_resolution(camera: CV2Camera | QtCamera, width: int, height: int) -> None:
+    """Request a camera mode; the preview displays the dimensions actually received."""
     if isinstance(camera, QtCamera):
         formats = camera.device.videoFormats()
-        if formats:
-            best = max(
-                formats, key=lambda f: (f.resolution().width() * f.resolution().height(), f.maxFrameRate())
-            )
-            camera._camera.stop()
-            camera._camera.setCameraFormat(best)
-            camera._frame = None
-            camera._camera.start()
-        return
-
-    capture = camera._cam
-    if capture is None:
-        return
-    devices = QMediaDevices.videoInputs()
-    device = None
-    if isinstance(camera.device_index, str):
-        device = next((d for d in devices if _decode_qt_camera_id(d.id()) == camera.device_index), None)
-    elif 0 <= camera.device_index < len(devices):
-        device = devices[camera.device_index]
-    formats = device.videoFormats() if device else []
-    sizes = {(f.resolution().width(), f.resolution().height()) for f in formats}
-    if not sizes:
-        # Some backends do not enumerate formats; try common sizes and a large
-        # request, which many drivers round down to their highest supported mode.
-        sizes = {
-            (7680, 4320),
-            (3840, 2160),
-            (2560, 1440),
-            (1920, 1080),
-            (1600, 1200),
-            (1280, 960),
-            (1280, 720),
-            (1024, 768),
-            (800, 600),
-            (640, 480),
-        }
-    original = (int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)))
-    best = original
-    for width, height in sorted(sizes, key=lambda size: size[0] * size[1], reverse=True):
-        if width <= 0 or height <= 0:
-            continue
-        capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-        actual = (int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)))
-        if actual[0] * actual[1] > best[0] * best[1]:
-            best = actual
-        if actual == (width, height):
-            break
-    if best[0] > 0 and best[1] > 0:
-        capture.set(cv2.CAP_PROP_FRAME_WIDTH, best[0])
-        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, best[1])
+        formats = [f for f in formats if f.resolution().width() > 0 and f.resolution().height() > 0]
+        if not formats:
+            return
+        # Prefer an exact match; otherwise use the closest reported dimensions.
+        best = min(
+            formats,
+            key=lambda f: (
+                abs(f.resolution().width() / width - 1) + abs(f.resolution().height() / height - 1),
+                -f.maxFrameRate(),
+            ),
+        )
+        camera._camera.stop()
+        camera._camera.setCameraFormat(best)
+        camera._frame = None
+        camera._camera.start()
+    elif camera._cam is not None:
+        camera._cam.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+        camera._cam.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
 
 
 class CaptureWindow(QWidget):
@@ -132,6 +102,11 @@ class CaptureWindow(QWidget):
         self.preview.setMinimumSize(640, 480)
         self.source = QComboBox()
         self.frame_size = QLabel("Frame: waiting")
+        self.resolution = QComboBox()
+        for width, height in CAMERA_RESOLUTIONS:
+            self.resolution.addItem(f"{width} × {height}", (width, height))
+        self.resolution.setCurrentIndex(CAMERA_RESOLUTIONS.index(DEFAULT_RESOLUTION))
+        self.resolution.currentIndexChanged.connect(self.on_resolution_changed)
         self.fps = QDoubleSpinBox()
         self.fps.setRange(0.1, 120.0)
         self.fps.setDecimals(2)
@@ -151,14 +126,18 @@ class CaptureWindow(QWidget):
         controls = QHBoxLayout()
         controls.addWidget(QLabel("Source:"))
         controls.addWidget(self.source, 1)
-        controls.addWidget(self.frame_size)
-        controls.addWidget(QLabel("Frames per second:"))
-        controls.addWidget(self.fps)
         controls.addWidget(self.record_button)
+        settings = QHBoxLayout()
+        settings.addWidget(QLabel("Camera resolution:"))
+        settings.addWidget(self.resolution)
+        settings.addWidget(self.frame_size, 1)
+        settings.addWidget(QLabel("Frames saved per second:"))
+        settings.addWidget(self.fps)
         layout = QVBoxLayout(self)
         layout.addWidget(self.indicator)
         layout.addWidget(self.preview, 1)
         layout.addLayout(controls)
+        layout.addLayout(settings)
         layout.addWidget(self.status)
 
         self.shortcut = QShortcut(QKeySequence("Space"), self)
@@ -181,10 +160,10 @@ class CaptureWindow(QWidget):
         self.preview.setText("Waiting for a frame…")
         camera = self.manager.current_camera
         self.frame_size.setText("Frame: waiting")
+        self.resolution.setEnabled(isinstance(camera, (CV2Camera, QtCamera)))
         if camera is not self.configured_camera:
             self.configured_camera = camera
-            if isinstance(camera, (CV2Camera, QtCamera)):
-                choose_largest_camera_mode(camera)
+            self.apply_resolution()
         if isinstance(camera, QtCamera):
             self.frame_signal = camera._sink.videoFrameChanged
         elif isinstance(camera, ScreenCamera) and camera._wayland and camera._sink is not None:
@@ -197,6 +176,18 @@ class CaptureWindow(QWidget):
         self.timer.start(
             33 if self.frame_signal is not None or camera is None or isinstance(camera, ScreenCamera) else 0
         )
+
+    def apply_resolution(self):
+        camera = self.manager.current_camera
+        selected = self.resolution.currentData()
+        if isinstance(camera, (CV2Camera, QtCamera)) and selected is not None:
+            width, height = selected
+            set_camera_resolution(camera, width, height)
+
+    def on_resolution_changed(self, _index: int):
+        self.next_capture = 0.0
+        self.frame_size.setText("Frame: waiting")
+        self.apply_resolution()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         # The spin box's editor normally consumes Space before QShortcut sees it.
