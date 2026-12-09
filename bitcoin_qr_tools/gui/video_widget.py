@@ -446,6 +446,24 @@ class VideoWidget(QWidget):
                     barcodes.extend(results)
                     adaptive_variant = (block_size, threshold_c)
                     break
+        red_crop_detected = False
+        if not any(barcode.data for barcode in barcodes):
+            # A centered 1.5x zoom keeps the decoder's input small. The red
+            # channel sometimes preserves display contrast lost in grayscale.
+            height, width = array_original.shape[:2]
+            crop_height = max(1, round(height * 2 / 3))
+            crop_width = max(1, round(width * 2 / 3))
+            top, left = (height - crop_height) // 2, (width - crop_width) // 2
+            red = array_original[top : top + crop_height, left : left + crop_width, 0]
+            thresholded = cv2.adaptiveThreshold(
+                red, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 15, 10
+            )
+            results = self.get_barcodes(thresholded, formats=QR_FORMATS, only_standard_qr=True)
+            if any(barcode.data for barcode in results):
+                for barcode in results:
+                    x, y, w, h = barcode.rect
+                    barcodes.append(BarcodeData(barcode.data, (x + left, y + top, w, h)))
+                red_crop_detected = True
         if barcodes:
             found_variants = [
                 argument
@@ -456,6 +474,8 @@ class VideoWidget(QWidget):
                 found_variants.append("sharpened")
             if adaptive_variant is not None:
                 found_variants.append(f"adaptive {adaptive_variant}")
+            if red_crop_detected:
+                found_variants.append("red crop")
             logger.debug("Found barcodes with parameters %s", found_variants)
 
         return barcodes
