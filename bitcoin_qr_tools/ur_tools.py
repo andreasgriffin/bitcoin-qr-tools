@@ -5,7 +5,7 @@ import bdkpython as bdk
 from base58 import b58decode_check
 from bitcoin_safe_lib.bitcoin_data.data import Data
 from bitcoin_safe_lib.bitcoin_data.signer_info import SignerInfo
-from bitcoin_safe_lib.bitcoin_data.utils import _flatten_descriptors
+from bitcoin_safe_lib.bitcoin_data.utils import DecodingException, _flatten_descriptors
 from hwilib.descriptor import MultisigDescriptor, PubkeyProvider, parse_descriptor
 from hwilib.key import KeyOriginInfo, parse_path
 
@@ -287,6 +287,30 @@ class URTools:
             SignerInfo.decode_descriptor_as_signer_info(output.descriptor(), network=network)
             for output in account.output_descriptors
         ]
+
+    @classmethod
+    def decode_hdkey_as_signer_info(cls, hdkey: UR_HDKey, network: bdk.Network) -> SignerInfo:
+        if hdkey.use_info and hdkey.use_info.type not in (None, 0):
+            raise DecodingException(
+                f"Unsupported crypto-hdkey coin type: {hdkey.use_info.type}; expected Bitcoin (0)"
+            )
+        if hdkey.use_info and hdkey.use_info.network not in (None, 0, 1):
+            raise DecodingException(f"Unsupported crypto-hdkey network: {hdkey.use_info.network}")
+        if hdkey.master or hdkey.private_key or not hdkey.key or len(hdkey.key) != 33:
+            raise DecodingException("crypto-hdkey must contain a derived public key")
+        if not hdkey.chain_code or len(hdkey.chain_code) != 32:
+            raise DecodingException("crypto-hdkey requires a 32-byte chain code")
+        origin = hdkey.origin
+        if not origin or origin.source_fingerprint is None or not origin.components:
+            raise DecodingException("crypto-hdkey requires a complete origin and source fingerprint")
+        if any(component.wildcard for component in origin.components) or (
+            origin.depth is not None and origin.depth != len(origin.components)
+        ):
+            raise DecodingException("crypto-hdkey requires a complete, non-wildcard origin path")
+        if len(origin.components) > 1 and hdkey.parent_fingerprint is None:
+            raise DecodingException("crypto-hdkey requires a parent fingerprint")
+        provider = cls._hd_key_to_pubkey_provider(hdkey)
+        return SignerInfo.hwi_pubkey_provider_to_signer_info(provider, network=network, name=hdkey.name)
 
     @classmethod
     def _hd_key_to_pubkey_provider(cls, hdkey: UR_HDKey) -> PubkeyProvider:
