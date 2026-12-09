@@ -1,5 +1,6 @@
 import base64
 import json
+import subprocess
 from io import BytesIO
 
 import numpy as np
@@ -28,6 +29,39 @@ def test_corpus_benchmark_records_image_payload_and_cpu(tmp_path):
     assert result["cpu_seconds"] > 0
     assert result["wall_seconds"] > 0
     assert output.stat().st_mode & 0o777 == 0o600
+
+
+def test_corpus_benchmark_without_a_local_main_branch(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init", "-q"], check=True)
+    subprocess.run(["git", "symbolic-ref", "HEAD", "refs/heads/benchmark-test"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Benchmark",
+            "-c",
+            "user.email=benchmark@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "initial",
+        ],
+        check=True,
+    )
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    Image.new("RGB", (10, 10)).save("frame.png")
+    benchmark(
+        [tmp_path / "frame.png"],
+        lambda _: [BarcodeData(b"payload", None)],
+        "test",
+        tmp_path / "results.json",
+        1,
+    )
+    report = json.loads((tmp_path / "results.json").read_text())
+    assert report["main_commit"] is None
+    assert report["current_commit"] == head
+    assert report["detected"] == 1
 
 
 def test_simulated_camera_keeps_aspect_ratio_and_restores_original_size():

@@ -288,6 +288,20 @@ def resize_to_width(image: np.ndarray, width: int) -> np.ndarray:
     )
 
 
+def git_commit(ref: str) -> str | None:
+    """Return a local commit ID when available, including in shallow checkouts."""
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
 def benchmark(paths: list[Path], scanner, strategy: str, output: Path, workers: int) -> None:
     results = []
     start = time.perf_counter()
@@ -331,8 +345,8 @@ def benchmark(paths: list[Path], scanner, strategy: str, output: Path, workers: 
         "workers": getattr(scanner, "workers", DETECTION_MAX_WORKERS if strategy == "current" else workers),
         "source_directory": str(paths[0].parent.resolve()),
         "run_utc": datetime.now(UTC).isoformat(),
-        "main_commit": subprocess.check_output(["git", "rev-parse", "main"], text=True).strip(),
-        "current_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+        "main_commit": git_commit("main"),
+        "current_commit": git_commit("HEAD"),
         "opencv_version": cv2.__version__,
         "opencv_threads": cv2.getNumThreads(),
         "python_version": sys.version,
