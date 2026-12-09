@@ -11,7 +11,16 @@ import numpy as np
 from PIL import Image
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QCloseEvent, QImage, QPixmap
-from PyQt6.QtWidgets import QApplication, QComboBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDoubleSpinBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from bitcoin_qr_tools.gui.camera_manager import CameraManager
 from bitcoin_qr_tools.gui.qt_camera import QtCamera
@@ -39,7 +48,7 @@ def save_frame(frame: np.ndarray, output_dir: Path) -> Path:
 class CaptureWindow(QWidget):
     MAX_PENDING_FRAMES = 128
 
-    def __init__(self, output_dir: Path):
+    def __init__(self, output_dir: Path, fps: float = 2.0):
         super().__init__()
         self.output_dir = output_dir
         self.recording = True
@@ -48,6 +57,7 @@ class CaptureWindow(QWidget):
         self.writer = ThreadPoolExecutor(max_workers=1)
         self.frame_signal = None
         self.last_preview = 0.0
+        self.next_capture = 0.0
         self.setWindowTitle("Capture QR benchmark images")
         self.resize(800, 600)
 
@@ -55,6 +65,12 @@ class CaptureWindow(QWidget):
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.setMinimumSize(640, 480)
         self.source = QComboBox()
+        self.fps = QDoubleSpinBox()
+        self.fps.setRange(0.1, 120.0)
+        self.fps.setDecimals(2)
+        self.fps.setSingleStep(0.5)
+        self.fps.setValue(fps)
+        self.fps.valueChanged.connect(self.on_fps_changed)
         self.record_button = QPushButton("Pause recording")
         self.record_button.clicked.connect(self.toggle_recording)
         self.status = QLabel(f"Recording to {output_dir}")
@@ -63,6 +79,8 @@ class CaptureWindow(QWidget):
         controls = QHBoxLayout()
         controls.addWidget(QLabel("Source:"))
         controls.addWidget(self.source, 1)
+        controls.addWidget(QLabel("Frames per second:"))
+        controls.addWidget(self.fps)
         controls.addWidget(self.record_button)
         layout = QVBoxLayout(self)
         layout.addWidget(self.preview, 1)
@@ -78,6 +96,7 @@ class CaptureWindow(QWidget):
         self.source_changed()
 
     def source_changed(self):
+        self.next_capture = 0.0
         if self.frame_signal is not None:
             self.frame_signal.disconnect(self.on_source_frame)
             self.frame_signal = None
@@ -96,8 +115,13 @@ class CaptureWindow(QWidget):
             33 if self.frame_signal is not None or camera is None or isinstance(camera, ScreenCamera) else 0
         )
 
+    def on_fps_changed(self, _fps: float):
+        self.next_capture = 0.0
+
     def toggle_recording(self):
         self.recording = not self.recording
+        if self.recording:
+            self.next_capture = 0.0
         self.record_button.setText("Pause recording" if self.recording else "Resume recording")
         self.status.setText("Recording" if self.recording else "Paused")
 
@@ -133,19 +157,20 @@ class CaptureWindow(QWidget):
         frame = self.manager.get_image()
         if frame is None:
             return
-        if self.recording:
+        now = time.monotonic()
+        if self.recording and now >= self.next_capture:
             self.check_saved_frames()
             if not self.recording:
                 return
             if len(self.pending) >= self.MAX_PENDING_FRAMES:
                 self.stop_recording("Recording stopped: image writer could not keep up")
                 return
+            self.next_capture = now + 1.0 / self.fps.value()
             self.pending.add(
                 self.writer.submit(save_frame, np.ascontiguousarray(frame).copy(), self.output_dir)
             )
             self.status.setText(f"Recording: {self.saved_frames} saved, {len(self.pending)} pending")
-        # Saving uses every delivered frame; preview updates are rate-limited.
-        now = time.monotonic()
+        # Preview updates are rate-limited independently of image capture.
         if now - self.last_preview >= 0.1:
             self.last_preview = now
             rgb = np.ascontiguousarray(frame)
@@ -172,9 +197,14 @@ def main() -> int:
     parser.add_argument(
         "--output-dir", type=Path, default=Path("qr-captures"), help="Directory for PNG images"
     )
+    parser.add_argument(
+        "--fps", type=float, default=2.0, help="Frames to save per second (0.1–120; default: 2)"
+    )
     args = parser.parse_args()
+    if not 0.1 <= args.fps <= 120:
+        parser.error("--fps must be between 0.1 and 120")
     app = QApplication([sys.argv[0]])
-    window = CaptureWindow(args.output_dir)
+    window = CaptureWindow(args.output_dir, fps=args.fps)
     window.show()
     return app.exec()
 
