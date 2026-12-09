@@ -92,6 +92,47 @@ def strategy_scanner(strategy: str, workers: int):
         return lambda image: VideoWidget.detect_barcodes(scanner, image)
     if strategy == "raw":
         return scanner.get_barcodes
+    if strategy in {"adaptive_15_10", "adaptive_31_10"}:
+        _, block_size, threshold_c = strategy.split("_")
+
+        def scan_adaptive(image):
+            gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+            thresholded = cv2.adaptiveThreshold(
+                gray,
+                255,
+                cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                cv2.THRESH_BINARY,
+                int(block_size),
+                int(threshold_c),
+            )
+            return scanner.get_barcodes(
+                thresholded, formats=zxingcpp.BarcodeFormat.QRCode, only_standard_qr=True
+            )
+
+        return scan_adaptive
+    if strategy in {
+        "half_area",
+        "zoom_1_5",
+        "zoom_2",
+        "current_half_area",
+        "current_zoom_1_5",
+        "current_zoom_2",
+    }:
+        use_current = strategy.startswith("current_")
+        transform = strategy.removeprefix("current_")
+
+        def scan_transformed(image):
+            if transform == "half_area":
+                image = cv2.resize(image, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+            else:
+                fraction = 2 / 3 if transform == "zoom_1_5" else 0.5
+                height, width = image.shape[:2]
+                crop_height, crop_width = round(height * fraction), round(width * fraction)
+                top, left = (height - crop_height) // 2, (width - crop_width) // 2
+                image = image[top : top + crop_height, left : left + crop_width]
+            return VideoWidget.detect_barcodes(scanner, image) if use_current else scanner.get_barcodes(image)
+
+        return scan_transformed
     if strategy == "simulated_320":
         return lambda image: scanner.get_barcodes(resize_to_width(image, 320))
     if strategy == "simulated_320_upscaled":
@@ -388,6 +429,14 @@ def main() -> None:
             "main",
             "current",
             "raw",
+            "adaptive_15_10",
+            "adaptive_31_10",
+            "half_area",
+            "zoom_1_5",
+            "zoom_2",
+            "current_half_area",
+            "current_zoom_1_5",
+            "current_zoom_2",
             "simulated_320",
             "simulated_320_upscaled",
             "raw_global",
