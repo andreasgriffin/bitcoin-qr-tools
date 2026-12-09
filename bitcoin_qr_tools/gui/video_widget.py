@@ -51,6 +51,7 @@ from .camera_manager import (
 )
 from .camera_manager import (
     CameraManager,
+    detection_brightness,
 )
 from .camera_manager import (
     TypeSomeCamera as TypeSomeCamera,
@@ -327,7 +328,7 @@ class VideoWidget(QWidget):
         self.brightness_slider.setMinimum(int(b_min))
         self.brightness_slider.setMaximum(int(b_max))
         self.on_preset_process_checkbox(self.preset_process_checkbox.isChecked())
-        self.brightness_slider.setValue(int(b_min + (b_max - b_min) / 5))
+        self.brightness_slider.setValue(detection_brightness(b_min, b_max))
 
     def on_change_brightness(self, value: int):
         self.camera_manager.set_brightness(value)

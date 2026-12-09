@@ -41,7 +41,8 @@ On X11, the screen source captures the first monitor directly.
 Run `poetry run python capture_qr_images.py` and choose a camera or screen.
 The tool requests 800 × 600 by default; use the camera resolution selector to
 try other sizes. The actual frame size is displayed next to the selector because
-cameras may not support every requested mode. Press Space or click **Start recording**
+cameras may not support every requested mode. OpenCV cameras use the same
+default hardware brightness as the scanner when supported. Press Space or click **Start recording**
 to capture unmodified PNGs at 2 frames
 per second in `qr-captures/`. The recording indicator stays visible while
 capturing; press Space again to stop. Adjust the rate in the window or pass

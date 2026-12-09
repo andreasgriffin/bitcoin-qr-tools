@@ -183,6 +183,7 @@ class CaptureWindow(QWidget):
         if isinstance(camera, (CV2Camera, QtCamera)) and selected is not None:
             width, height = selected
             set_camera_resolution(camera, width, height)
+            self.manager.set_detection_brightness(camera)
 
     def on_resolution_changed(self, _index: int):
         self.next_capture = 0.0

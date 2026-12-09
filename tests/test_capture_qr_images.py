@@ -243,10 +243,13 @@ def test_resolution_control_applies_changes_to_camera(tmp_path, monkeypatch):
     window = CaptureWindow(tmp_path)
     window.timer.stop()
     assert window.resolution.currentData() == (800, 600)
+    manager.set_detection_brightness.assert_called_once_with(camera)
     camera._cam.set.assert_has_calls(
         [call(cv2.CAP_PROP_FRAME_WIDTH, 800), call(cv2.CAP_PROP_FRAME_HEIGHT, 600)]
     )
     window.resolution.setCurrentIndex(CAMERA_RESOLUTIONS.index((1280, 720)))
+    assert manager.set_detection_brightness.call_count == 2
+    manager.set_detection_brightness.assert_called_with(camera)
     assert camera._cam.set.call_args_list[-2:] == [
         call(cv2.CAP_PROP_FRAME_WIDTH, 1280),
         call(cv2.CAP_PROP_FRAME_HEIGHT, 720),
