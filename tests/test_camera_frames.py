@@ -189,7 +189,11 @@ def test_enhanced_detection_filters_micro_qr_subtypes(monkeypatch):
 
 
 def test_detection_runs_original_and_transformed_frames_in_thread_pool(monkeypatch):
-    from bitcoin_qr_tools.gui.video_widget import DETECTION_MAX_WORKERS, DETECTION_VARIANTS
+    from bitcoin_qr_tools.gui.video_widget import (
+        DETECTION_ADAPTIVE_FALLBACKS,
+        DETECTION_MAX_WORKERS,
+        DETECTION_VARIANTS,
+    )
 
     frame = np.zeros((50, 50, 3), dtype=np.uint8)
     scanner = SimpleNamespace(get_barcodes=Mock(return_value=[]))
@@ -199,9 +203,9 @@ def test_detection_runs_original_and_transformed_frames_in_thread_pool(monkeypat
     assert VideoWidget.detect_barcodes(scanner, frame) == []
     assert executor.call_args.args[1] == DETECTION_VARIANTS
     assert executor.call_args.kwargs["max_workers"] == DETECTION_MAX_WORKERS
-    assert scanner.get_barcodes.call_count == len(DETECTION_VARIANTS) + 1
+    assert scanner.get_barcodes.call_count == len(DETECTION_VARIANTS) + 1 + len(DETECTION_ADAPTIVE_FALLBACKS)
     np.testing.assert_array_equal(scanner.get_barcodes.call_args_list[0].args[0], frame)
-    assert scanner.get_barcodes.call_args_list[-1].args[0].shape == (100, 100)
+    assert scanner.get_barcodes.call_args_list[len(DETECTION_VARIANTS)].args[0].shape == (100, 100)
 
 
 def test_resized_detection_maps_overlay_and_retains_longer_results():
@@ -250,3 +254,35 @@ def test_sharpened_fallback_runs_only_after_no_detection_and_scales_overlay():
     assert len(calls) == 6
     assert results[0].data == b"recovered"
     assert results[0].rect == (10, 5, 21, 11)
+
+
+def test_adaptive_fallback_uses_original_gray_and_stops_on_detection(monkeypatch):
+    from bitcoin_qr_tools.gui.video_widget import BarcodeData, DETECTION_ADAPTIVE_FALLBACKS
+
+    rng = np.random.default_rng(42)
+    frame = rng.integers(0, 256, (60, 80, 3), dtype=np.uint8)
+    gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
+    monkeypatch.setattr(
+        "bitcoin_qr_tools.gui.video_widget.threaded_list",
+        lambda func, variants, max_workers: [func(variant) for variant in variants],
+    )
+    for success_index in range(len(DETECTION_ADAPTIVE_FALLBACKS)):
+        calls = []
+
+        def scan(image, **options):
+            calls.append((image, options))
+            if len(calls) == 7 + success_index:
+                return [BarcodeData(b"recovered", (10, 20, 30, 25))]
+            return []
+
+        results = VideoWidget.detect_barcodes(SimpleNamespace(get_barcodes=scan), frame)
+        assert len(calls) == 7 + success_index
+        assert results[0].data == b"recovered"
+        assert results[0].rect == (10, 20, 30, 25)
+        for index, (block_size, threshold_c) in enumerate(DETECTION_ADAPTIVE_FALLBACKS[: success_index + 1]):
+            image, options = calls[6 + index]
+            expected = cv2.adaptiveThreshold(
+                gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, block_size, threshold_c
+            )
+            np.testing.assert_array_equal(image, expected)
+            assert options["only_standard_qr"]

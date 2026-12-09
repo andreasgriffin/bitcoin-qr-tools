@@ -73,6 +73,21 @@ def test_simulated_camera_keeps_aspect_ratio_and_restores_original_size():
         assert scan.call_args.args[1].shape == frame.shape
 
 
+def test_zoom_and_half_size_benchmark_strategies():
+    frame = np.arange(12 * 18 * 3, dtype=np.uint8).reshape(12, 18, 3)
+    for strategy, expected in (
+        ("zoom_1_5", frame[2:10, 3:15]),
+        ("zoom_2", frame[3:9, 4:13]),
+    ):
+        with patch("tools.benchmark_qr_corpus.VideoWidget.get_barcodes", return_value=[]) as scan:
+            strategy_scanner(strategy, 1)(frame)
+        np.testing.assert_array_equal(scan.call_args.args[1], expected)
+
+    with patch("tools.benchmark_qr_corpus.VideoWidget.detect_barcodes", return_value=[]) as scan:
+        strategy_scanner("current_half_area", 1)(frame)
+    assert scan.call_args.args[1].shape == (6, 9, 3)
+
+
 def test_benchmark_preserves_longest_payload_tie_order(tmp_path):
     Image.new("RGB", (10, 10)).save(tmp_path / "frame.png")
     output = tmp_path / "results.json"

@@ -78,6 +78,9 @@ logger = logging.getLogger(__name__)
 DetectionVariant = tuple[int, int] | str | None
 DETECTION_VARIANTS: list[DetectionVariant] = [None, "resize", (5, 11), (5, 21), (3, 11)]
 DETECTION_MAX_WORKERS = 3
+# These complement the equalized, blurred variants for small, bright displays.
+# Try them only after the existing passes fail, and stop at the first result.
+DETECTION_ADAPTIVE_FALLBACKS = ((15, 10), (31, 10))
 # Enhanced images can produce spurious Micro QR results; the original pass
 # still searches all formats.
 QR_FORMATS = zxingcpp.BarcodeFormat.QRCode
@@ -432,6 +435,17 @@ class VideoWidget(QWidget):
             sharpened = cv2.addWeighted(gray, 4, blurred, -3, 0)
             fallback_barcodes = detect_enlarged(sharpened)
             barcodes.extend(fallback_barcodes)
+        adaptive_variant = None
+        if not any(barcode.data for barcode in barcodes):
+            for block_size, threshold_c in DETECTION_ADAPTIVE_FALLBACKS:
+                thresholded = cv2.adaptiveThreshold(
+                    gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, block_size, threshold_c
+                )
+                results = self.get_barcodes(thresholded, formats=QR_FORMATS, only_standard_qr=True)
+                if any(barcode.data for barcode in results):
+                    barcodes.extend(results)
+                    adaptive_variant = (block_size, threshold_c)
+                    break
         if barcodes:
             found_variants = [
                 argument
@@ -440,6 +454,8 @@ class VideoWidget(QWidget):
             ]
             if fallback_barcodes:
                 found_variants.append("sharpened")
+            if adaptive_variant is not None:
+                found_variants.append(f"adaptive {adaptive_variant}")
             logger.debug("Found barcodes with parameters %s", found_variants)
 
         return barcodes
