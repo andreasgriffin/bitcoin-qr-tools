@@ -108,6 +108,40 @@ def strategy_scanner(strategy: str, workers: int):
         return lambda image: zxing_scan(image, binarizer=zxingcpp.Binarizer.FixedThreshold)
     if strategy == "raw_denoise":
         return lambda image: zxing_scan(image, try_denoise=True)
+    if strategy in {"gray_resize2", "sharp3_gray_resize2"}:
+
+        def scan_gray(image):
+            gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+            if strategy == "sharp3_gray_resize2":
+                gray = cv2.addWeighted(gray, 4, cv2.GaussianBlur(gray, (0, 0), 1), -3, 0)
+            enlarged = cv2.resize(gray, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+            return VideoWidget.get_barcodes(
+                None, enlarged, formats=zxingcpp.BarcodeFormat.QRCode, only_standard_qr=True
+            )
+
+        return scan_gray
+    if strategy == "sharp3_resize2":
+
+        def scan_sharp(image):
+            blurred = cv2.GaussianBlur(image, (0, 0), 1)
+            sharpened = cv2.addWeighted(image, 4, blurred, -3, 0)
+            enlarged = cv2.resize(sharpened, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+            return zxing_scan(enlarged, formats=zxingcpp.BarcodeFormat.QRCode, only_standard_qr=True)
+
+        return scan_sharp
+    if strategy == "clahe2_resize3":
+
+        def scan_clahe(image):
+            gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+            enhanced = cv2.createCLAHE(clipLimit=2, tileGridSize=(8, 8)).apply(gray)
+            enlarged = cv2.resize(enhanced, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+            return [
+                BarcodeData(result.bytes, None)
+                for result in zxingcpp.read_barcodes(enlarged, formats=zxingcpp.BarcodeFormat.QRCode)
+                if result.format == zxingcpp.BarcodeFormat.QRCode
+            ]
+
+        return scan_clahe
     if strategy in {
         "qr_raw",
         "qr_two",
@@ -345,6 +379,10 @@ def main() -> None:
             "raw_global",
             "raw_fixed",
             "raw_denoise",
+            "gray_resize2",
+            "sharp3_gray_resize2",
+            "sharp3_resize2",
+            "clahe2_resize3",
             "fallback_one",
             "fallback_three",
             "fallback_full",

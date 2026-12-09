@@ -81,6 +81,13 @@ def test_zxing_decodes_noncontiguous_frame():
     assert VideoWidget.get_barcodes(SimpleNamespace(), frame)[0].data == b"bitcoin:sliced"
 
 
+def test_zxing_decodes_grayscale_qr_frame():
+    buf = BytesIO()
+    segno.make("bitcoin:grayscale", micro=False).save(buf, kind="png", scale=6, border=4)
+    frame = np.asarray(Image.open(buf).convert("L"))
+    assert VideoWidget.get_barcodes(SimpleNamespace(), frame)[0].data == b"bitcoin:grayscale"
+
+
 def test_qt_camera_discovery_preserves_device_identity_and_reuses_open_camera(monkeypatch):
     monkeypatch.setattr("bitcoin_qr_tools.gui.camera_manager.sys.platform", "linux")
     monkeypatch.setattr(
@@ -192,8 +199,9 @@ def test_detection_runs_original_and_transformed_frames_in_thread_pool(monkeypat
     assert VideoWidget.detect_barcodes(scanner, frame) == []
     assert executor.call_args.args[1] == DETECTION_VARIANTS
     assert executor.call_args.kwargs["max_workers"] == DETECTION_MAX_WORKERS
-    assert scanner.get_barcodes.call_count == len(DETECTION_VARIANTS)
+    assert scanner.get_barcodes.call_count == len(DETECTION_VARIANTS) + 1
     np.testing.assert_array_equal(scanner.get_barcodes.call_args_list[0].args[0], frame)
+    assert scanner.get_barcodes.call_args_list[-1].args[0].shape == (100, 100)
 
 
 def test_resized_detection_maps_overlay_and_retains_longer_results():
@@ -215,8 +223,30 @@ def test_resized_detection_maps_overlay_and_retains_longer_results():
     selected = max(results, key=lambda result: len(result.data))
     assert selected.data == b"longer payload"
     assert selected.rect == (50, 25, 101, 51)
+    assert len(options_seen) == 5  # The fallback is skipped when an existing pass found data.
     assert {} in options_seen
     assert all(options.get("formats") == zxingcpp.BarcodeFormat.QRCode for options in options_seen if options)
     assert all(options.get("only_standard_qr") for options in options_seen if options)
     VideoWidget._on_draw_surface(None, frame, selected)
     np.testing.assert_array_equal(frame[25, 50], [0, 255, 0])
+
+
+def test_sharpened_fallback_runs_only_after_no_detection_and_scales_overlay():
+    from bitcoin_qr_tools.gui.video_widget import BarcodeData
+
+    frame = np.zeros((60, 80, 3), dtype=np.uint8)
+    frame[20:40, 30:50] = 100
+    gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
+    enlarged = cv2.resize(gray, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    calls = []
+
+    def scan(image, **_options):
+        calls.append(image)
+        if image.shape == enlarged.shape and not np.array_equal(image, enlarged):
+            return [BarcodeData(b"recovered", (21, 11, 41, 21))]
+        return []
+
+    results = VideoWidget.detect_barcodes(SimpleNamespace(get_barcodes=scan), frame)
+    assert len(calls) == 6
+    assert results[0].data == b"recovered"
+    assert results[0].rect == (10, 5, 21, 11)

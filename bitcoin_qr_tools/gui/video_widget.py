@@ -76,8 +76,8 @@ from .camera_manager import (
 logger = logging.getLogger(__name__)
 
 DetectionVariant = tuple[int, int] | str | None
-DETECTION_VARIANTS: list[DetectionVariant] = [None, "global", "resize", (5, 11), (5, 21), (3, 11)]
-DETECTION_MAX_WORKERS = 2
+DETECTION_VARIANTS: list[DetectionVariant] = [None, "resize", (5, 11), (5, 21), (3, 11)]
+DETECTION_MAX_WORKERS = 3
 # Enhanced images can produce spurious Micro QR results; the original pass
 # still searches all formats.
 QR_FORMATS = zxingcpp.BarcodeFormat.QRCode
@@ -120,15 +120,16 @@ def preprocess_for_qr_detection(
     # Enhance contrast using histogram equalization
     gray = cv2.equalizeHist(gray)
 
-    # # Apply Gaussian blur to reduce noise
-    gray = cv2.GaussianBlur(gray, (gauss_kernel_size, gauss_kernel_size), 0)
-
-    # # Apply adaptive thresholding
-    gray = cv2.adaptiveThreshold(
-        gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, threshold_blockSize, threshold_C
-    )
+    gray = _threshold_equalized_gray(gray, gauss_kernel_size, threshold_blockSize, threshold_C)
 
     return cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
+
+
+def _threshold_equalized_gray(gray: np.ndarray, kernel: int, block_size: int, threshold_c: float = 0):
+    blurred = cv2.GaussianBlur(gray, (kernel, kernel), 0)
+    return cv2.adaptiveThreshold(
+        blurred, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, block_size, threshold_c
+    )
 
 
 class BarcodeData:
@@ -377,7 +378,8 @@ class VideoWidget(QWidget):
         barcodes = []
         array = np.ascontiguousarray(array)
         height, width = array.shape[:2]
-        image = zxingcpp.ImageView(array, width, height, zxingcpp.ImageFormat.RGB)
+        image_format = zxingcpp.ImageFormat.Lum if array.ndim == 2 else zxingcpp.ImageFormat.RGB
+        image = zxingcpp.ImageView(array, width, height, image_format)
         for result in zxingcpp.read_barcodes(image, **options):
             if only_standard_qr and result.format != zxingcpp.BarcodeFormat.QRCode:
                 continue
@@ -390,36 +392,30 @@ class VideoWidget(QWidget):
         return barcodes
 
     def detect_barcodes(self, array_original: np.ndarray) -> list[BarcodeData]:
+        gray = cv2.cvtColor(array_original, cv2.COLOR_RGB2GRAY)
+        equalized = cv2.equalizeHist(gray)
+
+        def detect_enlarged(array: np.ndarray) -> list[BarcodeData]:
+            enlarged = cv2.resize(array, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+            results = self.get_barcodes(enlarged, formats=QR_FORMATS, only_standard_qr=True)
+            height, width = array_original.shape[:2]
+            scaled = []
+            for barcode in results:
+                x, y, w, h = barcode.rect
+                left, top = max(0, x // 2), max(0, y // 2)
+                right, bottom = min(width, math.ceil((x + w) / 2)), min(height, math.ceil((y + h) / 2))
+                scaled.append(BarcodeData(barcode.data, (left, top, right - left, bottom - top)))
+            return scaled
+
         def transform_and_detect(values: DetectionVariant) -> list[BarcodeData]:
             if values is None:
                 return self.get_barcodes(array_original)
             try:
-                if values == "global":
-                    return self.get_barcodes(
-                        array_original,
-                        formats=QR_FORMATS,
-                        only_standard_qr=True,
-                        binarizer=zxingcpp.Binarizer.GlobalHistogram,
-                    )
                 if values == "resize":
-                    enlarged = cv2.resize(array_original, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-                    results = self.get_barcodes(enlarged, formats=QR_FORMATS, only_standard_qr=True)
-                    height, width = array_original.shape[:2]
-                    scaled = []
-                    for barcode in results:
-                        x, y, w, h = barcode.rect
-                        left, top = max(0, x // 2), max(0, y // 2)
-                        right, bottom = (
-                            min(width, math.ceil((x + w) / 2)),
-                            min(height, math.ceil((y + h) / 2)),
-                        )
-                        scaled.append(BarcodeData(barcode.data, (left, top, right - left, bottom - top)))
-                    return scaled
+                    return detect_enlarged(gray)
                 gauss_kernel_size, thres = values
                 return self.get_barcodes(
-                    preprocess_for_qr_detection(
-                        array_original.copy(), gauss_kernel_size=gauss_kernel_size, threshold_blockSize=thres
-                    ),
+                    _threshold_equalized_gray(equalized, gauss_kernel_size, thres),
                     formats=QR_FORMATS,
                     only_standard_qr=True,
                 )
@@ -430,11 +426,21 @@ class VideoWidget(QWidget):
             transform_and_detect, DETECTION_VARIANTS, max_workers=DETECTION_MAX_WORKERS
         )
         barcodes = sum(list_of_barcodes, [])
+        fallback_barcodes = []
+        if not any(barcode.data for barcode in barcodes):
+            blurred = cv2.GaussianBlur(gray, (0, 0), 1)
+            sharpened = cv2.addWeighted(gray, 4, blurred, -3, 0)
+            fallback_barcodes = detect_enlarged(sharpened)
+            barcodes.extend(fallback_barcodes)
         if barcodes:
-            logger.debug(
-                "Found barcodes with parameters "
-                f"{[argument for barcodes, argument in zip(list_of_barcodes, DETECTION_VARIANTS, strict=False) if barcodes]}"
-            )
+            found_variants = [
+                argument
+                for barcodes, argument in zip(list_of_barcodes, DETECTION_VARIANTS, strict=False)
+                if barcodes
+            ]
+            if fallback_barcodes:
+                found_variants.append("sharpened")
+            logger.debug("Found barcodes with parameters %s", found_variants)
 
         return barcodes
 
