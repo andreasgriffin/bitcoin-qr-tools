@@ -446,7 +446,7 @@ class VideoWidget(QWidget):
                     barcodes.extend(results)
                     adaptive_variant = (block_size, threshold_c)
                     break
-        red_crop_detected = False
+        red_crop_variant = None
         if not any(barcode.data for barcode in barcodes):
             # A centered 1.5x zoom keeps the decoder's input small. The red
             # channel sometimes preserves display contrast lost in grayscale.
@@ -455,15 +455,33 @@ class VideoWidget(QWidget):
             crop_width = max(1, round(width * 2 / 3))
             top, left = (height - crop_height) // 2, (width - crop_width) // 2
             red = array_original[top : top + crop_height, left : left + crop_width, 0]
-            thresholded = cv2.adaptiveThreshold(
-                red, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 15, 10
-            )
-            results = self.get_barcodes(thresholded, formats=QR_FORMATS, only_standard_qr=True)
-            if any(barcode.data for barcode in results):
-                for barcode in results:
-                    x, y, w, h = barcode.rect
-                    barcodes.append(BarcodeData(barcode.data, (x + left, y + top, w, h)))
-                red_crop_detected = True
+            for variant in ("plain", "sharpened", "enlarged"):
+                scale, block_size, threshold_c = 1, 15, 10
+                if variant == "sharpened":
+                    blurred = cv2.GaussianBlur(red, (0, 0), 1.5)
+                    image = cv2.addWeighted(red, 2, blurred, -1, 0)
+                elif variant == "enlarged":
+                    scale, block_size, threshold_c = 2, 21, 5
+                    image = cv2.resize(red, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+                else:
+                    image = red
+                thresholded = cv2.adaptiveThreshold(
+                    image, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, block_size, threshold_c
+                )
+                options = {"formats": QR_FORMATS, "only_standard_qr": True}
+                if variant != "plain":
+                    # These images are already binary; avoid another local threshold.
+                    options["binarizer"] = zxingcpp.Binarizer.FixedThreshold
+                results = self.get_barcodes(thresholded, **options)
+                if any(barcode.data for barcode in results):
+                    for barcode in results:
+                        x, y, w, h = barcode.rect
+                        x1, y1 = max(0, x // scale), max(0, y // scale)
+                        x2 = min(crop_width, math.ceil((x + w) / scale))
+                        y2 = min(crop_height, math.ceil((y + h) / scale))
+                        barcodes.append(BarcodeData(barcode.data, (x1 + left, y1 + top, x2 - x1, y2 - y1)))
+                    red_crop_variant = variant
+                    break
         if barcodes:
             found_variants = [
                 argument
@@ -474,8 +492,8 @@ class VideoWidget(QWidget):
                 found_variants.append("sharpened")
             if adaptive_variant is not None:
                 found_variants.append(f"adaptive {adaptive_variant}")
-            if red_crop_detected:
-                found_variants.append("red crop")
+            if red_crop_variant:
+                found_variants.append(f"red crop {red_crop_variant}")
             logger.debug("Found barcodes with parameters %s", found_variants)
 
         return barcodes
