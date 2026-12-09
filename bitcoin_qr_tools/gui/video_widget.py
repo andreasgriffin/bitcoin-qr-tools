@@ -1,4 +1,5 @@
 import logging
+import math
 import signal
 import sys
 import time
@@ -74,9 +75,12 @@ from .camera_manager import (
 
 logger = logging.getLogger(__name__)
 
-DetectionVariant = tuple[int, int] | None
-DETECTION_VARIANTS: list[DetectionVariant] = [None, (5, 11), (5, 21), (11, 35)]
-DETECTION_MAX_WORKERS = 3
+DetectionVariant = tuple[int, int] | str | None
+DETECTION_VARIANTS: list[DetectionVariant] = [None, "global", "resize", (5, 11), (5, 21), (3, 11)]
+DETECTION_MAX_WORKERS = 2
+# Enhanced images can produce spurious Micro QR results; the original pass
+# still searches all formats.
+QR_FORMATS = zxingcpp.BarcodeFormat.QRCode
 
 
 def threaded_list(f, args, max_workers=None):
@@ -367,12 +371,16 @@ class VideoWidget(QWidget):
         bottom_idx = min(int(h * (1 - bottom)), h)
         return image_surface[top_idx:bottom_idx, left_idx:right_idx]
 
-    def get_barcodes(self, array: np.ndarray) -> list[BarcodeData]:
+    def get_barcodes(
+        self, array: np.ndarray, *, only_standard_qr: bool = False, **options
+    ) -> list[BarcodeData]:
         barcodes = []
         array = np.ascontiguousarray(array)
         height, width = array.shape[:2]
         image = zxingcpp.ImageView(array, width, height, zxingcpp.ImageFormat.RGB)
-        for result in zxingcpp.read_barcodes(image):
+        for result in zxingcpp.read_barcodes(image, **options):
+            if only_standard_qr and result.format != zxingcpp.BarcodeFormat.QRCode:
+                continue
             position = result.position
             corners = (position.top_left, position.top_right, position.bottom_right, position.bottom_left)
             xs = [point.x for point in corners]
@@ -382,15 +390,38 @@ class VideoWidget(QWidget):
         return barcodes
 
     def detect_barcodes(self, array_original: np.ndarray) -> list[BarcodeData]:
-        def transform_and_detect(values: tuple[int, int] | None) -> list[BarcodeData]:
+        def transform_and_detect(values: DetectionVariant) -> list[BarcodeData]:
             if values is None:
                 return self.get_barcodes(array_original)
-            gauss_kernel_size, thres = values
             try:
+                if values == "global":
+                    return self.get_barcodes(
+                        array_original,
+                        formats=QR_FORMATS,
+                        only_standard_qr=True,
+                        binarizer=zxingcpp.Binarizer.GlobalHistogram,
+                    )
+                if values == "resize":
+                    enlarged = cv2.resize(array_original, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+                    results = self.get_barcodes(enlarged, formats=QR_FORMATS, only_standard_qr=True)
+                    height, width = array_original.shape[:2]
+                    scaled = []
+                    for barcode in results:
+                        x, y, w, h = barcode.rect
+                        left, top = max(0, x // 2), max(0, y // 2)
+                        right, bottom = (
+                            min(width, math.ceil((x + w) / 2)),
+                            min(height, math.ceil((y + h) / 2)),
+                        )
+                        scaled.append(BarcodeData(barcode.data, (left, top, right - left, bottom - top)))
+                    return scaled
+                gauss_kernel_size, thres = values
                 return self.get_barcodes(
                     preprocess_for_qr_detection(
                         array_original.copy(), gauss_kernel_size=gauss_kernel_size, threshold_blockSize=thres
-                    )
+                    ),
+                    formats=QR_FORMATS,
+                    only_standard_qr=True,
                 )
             except Exception:
                 return []

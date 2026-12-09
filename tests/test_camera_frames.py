@@ -166,6 +166,21 @@ def test_zxing_preserves_binary_qr_payload():
     assert VideoWidget.get_barcodes(SimpleNamespace(), frame)[0].data == payload
 
 
+def test_enhanced_detection_filters_micro_qr_subtypes(monkeypatch):
+    import zxingcpp
+
+    point = SimpleNamespace(x=1, y=1)
+    position = SimpleNamespace(top_left=point, top_right=point, bottom_right=point, bottom_left=point)
+    results = [
+        SimpleNamespace(format=zxingcpp.BarcodeFormat.MicroQRCode, bytes=b"micro", position=position),
+        SimpleNamespace(format=zxingcpp.BarcodeFormat.QRCode, bytes=b"standard", position=position),
+    ]
+    monkeypatch.setattr(zxingcpp, "read_barcodes", lambda *_args, **_kwargs: results)
+    frame = np.zeros((10, 10, 3), dtype=np.uint8)
+    assert [x.data for x in VideoWidget.get_barcodes(None, frame)] == [b"micro", b"standard"]
+    assert [x.data for x in VideoWidget.get_barcodes(None, frame, only_standard_qr=True)] == [b"standard"]
+
+
 def test_detection_runs_original_and_transformed_frames_in_thread_pool(monkeypatch):
     from bitcoin_qr_tools.gui.video_widget import DETECTION_MAX_WORKERS, DETECTION_VARIANTS
 
@@ -179,3 +194,29 @@ def test_detection_runs_original_and_transformed_frames_in_thread_pool(monkeypat
     assert executor.call_args.kwargs["max_workers"] == DETECTION_MAX_WORKERS
     assert scanner.get_barcodes.call_count == len(DETECTION_VARIANTS)
     np.testing.assert_array_equal(scanner.get_barcodes.call_args_list[0].args[0], frame)
+
+
+def test_resized_detection_maps_overlay_and_retains_longer_results():
+    import zxingcpp
+    from bitcoin_qr_tools.gui.video_widget import BarcodeData
+
+    frame = np.zeros((240, 424, 3), dtype=np.uint8)
+    options_seen = []
+
+    def get_barcodes(image, **options):
+        options_seen.append(options)
+        if image.shape[:2] == (480, 848):
+            return [BarcodeData(b"longer payload", (101, 51, 201, 101))]
+        if not options:
+            return [BarcodeData(b"short", (1, 2, 3, 4))]
+        return []
+
+    results = VideoWidget.detect_barcodes(SimpleNamespace(get_barcodes=get_barcodes), frame)
+    selected = max(results, key=lambda result: len(result.data))
+    assert selected.data == b"longer payload"
+    assert selected.rect == (50, 25, 101, 51)
+    assert {} in options_seen
+    assert all(options.get("formats") == zxingcpp.BarcodeFormat.QRCode for options in options_seen if options)
+    assert all(options.get("only_standard_qr") for options in options_seen if options)
+    VideoWidget._on_draw_surface(None, frame, selected)
+    np.testing.assert_array_equal(frame[25, 50], [0, 255, 0])
