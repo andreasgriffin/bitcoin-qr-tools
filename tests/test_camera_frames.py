@@ -227,7 +227,7 @@ def test_resized_detection_maps_overlay_and_retains_longer_results():
     selected = max(results, key=lambda result: len(result.data))
     assert selected.data == b"longer payload"
     assert selected.rect == (50, 25, 101, 51)
-    assert len(options_seen) == 5  # The fallback is skipped when an existing pass found data.
+    assert len(options_seen) == 3  # The fallback is skipped when an existing pass found data.
     assert {} in options_seen
     assert all(options.get("formats") == zxingcpp.BarcodeFormat.QRCode for options in options_seen if options)
     assert all(options.get("only_standard_qr") for options in options_seen if options)
@@ -251,7 +251,7 @@ def test_sharpened_fallback_runs_only_after_no_detection_and_scales_overlay():
         return []
 
     results = VideoWidget.detect_barcodes(SimpleNamespace(get_barcodes=scan), frame)
-    assert len(calls) == 6
+    assert len(calls) == 4
     assert results[0].data == b"recovered"
     assert results[0].rect == (10, 5, 21, 11)
 
@@ -271,16 +271,16 @@ def test_adaptive_fallback_uses_original_gray_and_stops_on_detection(monkeypatch
 
         def scan(image, **options):
             calls.append((image, options))
-            if len(calls) == 7 + success_index:
+            if len(calls) == 5 + success_index:
                 return [BarcodeData(b"recovered", (10, 20, 30, 25))]
             return []
 
         results = VideoWidget.detect_barcodes(SimpleNamespace(get_barcodes=scan), frame)
-        assert len(calls) == 7 + success_index
+        assert len(calls) == 5 + success_index
         assert results[0].data == b"recovered"
         assert results[0].rect == (10, 20, 30, 25)
         for index, (block_size, threshold_c) in enumerate(DETECTION_ADAPTIVE_FALLBACKS[: success_index + 1]):
-            image, options = calls[6 + index]
+            image, options = calls[4 + index]
             expected = cv2.adaptiveThreshold(
                 gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, block_size, threshold_c
             )
@@ -301,10 +301,10 @@ def test_red_crop_fallback_maps_detection_to_original_frame(monkeypatch):
 
     def scan(image, **options):
         calls.append((image, options))
-        return [BarcodeData(b"recovered", (11, 13, 10, 15))] if len(calls) == 9 else []
+        return [BarcodeData(b"recovered", (11, 13, 10, 15))] if len(calls) == 7 else []
 
     results = VideoWidget.detect_barcodes(SimpleNamespace(get_barcodes=scan), frame)
-    assert len(calls) == 9
+    assert len(calls) == 7
     expected = cv2.adaptiveThreshold(
         frame[10:50, 13:66, 0], 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 15, 10
     )
@@ -312,3 +312,44 @@ def test_red_crop_fallback_maps_detection_to_original_frame(monkeypatch):
     assert calls[-1][1]["only_standard_qr"]
     assert results[0].data == b"recovered"
     assert results[0].rect == (24, 23, 10, 15)
+
+
+def test_transition_crop_locates_off_center_qr():
+    from bitcoin_qr_tools.gui.video_widget import qr_transition_crop
+
+    buf = BytesIO()
+    segno.make("bitcoin:localized", micro=False).save(buf, kind="png", scale=3, border=4)
+    qr = np.asarray(Image.open(BytesIO(buf.getvalue())).convert("L"))
+    image = np.full((300, 500), 255, dtype=np.uint8)
+    height, width = qr.shape
+    image[170 : 170 + height, 320 : 320 + width] = qr
+    left, top, right, bottom = qr_transition_crop(image)
+    decoded = VideoWidget.get_barcodes(None, image[top:bottom, left:right])
+    assert any(barcode.data == b"bitcoin:localized" for barcode in decoded)
+    assert qr_transition_crop(np.full((50, 50), 255, dtype=np.uint8)) is None
+
+
+def test_transition_crop_fallback_maps_bounds_and_stops(monkeypatch):
+    from bitcoin_qr_tools.gui.video_widget import BarcodeData
+
+    frame = np.random.default_rng(47).integers(0, 256, (180, 240, 3), dtype=np.uint8)
+    monkeypatch.setattr(
+        "bitcoin_qr_tools.gui.video_widget.threaded_list",
+        lambda func, variants, max_workers: [func(variant) for variant in variants],
+    )
+    monkeypatch.setattr(
+        "bitcoin_qr_tools.gui.video_widget.qr_transition_crop", lambda binary: (51, 33, 151, 133)
+    )
+
+    for success_call in (8, 9):
+        calls = []
+
+        def scan(image, **options):
+            calls.append((image, options))
+            return [BarcodeData(b"recovered", (21, 11, 41, 21))] if len(calls) == success_call else []
+
+        result = VideoWidget.detect_barcodes(SimpleNamespace(get_barcodes=scan), frame)
+        assert len(calls) == success_call
+        assert result[0].rect == (61, 38, 21, 11)
+        assert calls[-1][0].shape == (200, 200)
+        assert calls[-1][1]["only_standard_qr"]

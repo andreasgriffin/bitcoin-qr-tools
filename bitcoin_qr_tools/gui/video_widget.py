@@ -76,7 +76,7 @@ from .camera_manager import (
 logger = logging.getLogger(__name__)
 
 DetectionVariant = tuple[int, int] | str | None
-DETECTION_VARIANTS: list[DetectionVariant] = [None, "resize", (5, 11), (5, 21), (3, 11)]
+DETECTION_VARIANTS: list[DetectionVariant] = [None, "resize", (3, 11)]
 DETECTION_MAX_WORKERS = 3
 # These complement the equalized, blurred variants for small, bright displays.
 # Try them only after the existing passes fail, and stop at the first result.
@@ -84,6 +84,28 @@ DETECTION_ADAPTIVE_FALLBACKS = ((15, 10), (31, 10))
 # Enhanced images can produce spurious Micro QR results; the original pass
 # still searches all formats.
 QR_FORMATS = zxingcpp.BarcodeFormat.QRCode
+QR_DENSITY_WINDOW = 96
+QR_DENSITY_CROP_RADIUS = QR_DENSITY_WINDOW * 0.8
+
+
+def qr_transition_crop(binary: np.ndarray) -> tuple[int, int, int, int] | None:
+    """Locate a small region with many local black/white transitions.
+
+    This is only a proposal for the decoder, not a QR-code classification.
+    """
+    edges = cv2.morphologyEx(binary, cv2.MORPH_GRADIENT, np.ones((3, 3), dtype=np.uint8))
+    scores = cv2.boxFilter(edges, cv2.CV_32F, (QR_DENSITY_WINDOW, QR_DENSITY_WINDOW))
+    _, maximum, _, (x, y) = cv2.minMaxLoc(scores)
+    if maximum <= 0:
+        return None
+    height, width = binary.shape
+    radius = QR_DENSITY_CROP_RADIUS
+    return (
+        max(0, int(x - radius)),
+        max(0, int(y - radius)),
+        min(width, int(x + radius)),
+        min(height, int(y + radius)),
+    )
 
 
 def threaded_list(f, args, max_workers=None):
@@ -436,11 +458,14 @@ class VideoWidget(QWidget):
             fallback_barcodes = detect_enlarged(sharpened)
             barcodes.extend(fallback_barcodes)
         adaptive_variant = None
+        density_binary = None
         if not any(barcode.data for barcode in barcodes):
             for block_size, threshold_c in DETECTION_ADAPTIVE_FALLBACKS:
                 thresholded = cv2.adaptiveThreshold(
                     gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, block_size, threshold_c
                 )
+                if (block_size, threshold_c) == (15, 10):
+                    density_binary = thresholded
                 results = self.get_barcodes(thresholded, formats=QR_FORMATS, only_standard_qr=True)
                 if any(barcode.data for barcode in results):
                     barcodes.extend(results)
@@ -464,6 +489,31 @@ class VideoWidget(QWidget):
                     x, y, w, h = barcode.rect
                     barcodes.append(BarcodeData(barcode.data, (x + left, y + top, w, h)))
                 red_crop_detected = True
+        density_channel = None
+        if density_binary is not None and not any(barcode.data for barcode in barcodes):
+            bounds = qr_transition_crop(density_binary)
+            if bounds:
+                left, top, right, bottom = bounds
+                for channel, plane in (
+                    ("red", array_original[top:bottom, left:right, 0]),
+                    ("gray", gray[top:bottom, left:right]),
+                ):
+                    enlarged = cv2.resize(plane, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+                    thresholded = cv2.adaptiveThreshold(
+                        enlarged, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 21, 5
+                    )
+                    results = self.get_barcodes(thresholded, formats=QR_FORMATS, only_standard_qr=True)
+                    if any(barcode.data for barcode in results):
+                        for barcode in results:
+                            x, y, w, h = barcode.rect
+                            x1, y1 = max(0, x // 2), max(0, y // 2)
+                            x2 = min(right - left, math.ceil((x + w) / 2))
+                            y2 = min(bottom - top, math.ceil((y + h) / 2))
+                            barcodes.append(
+                                BarcodeData(barcode.data, (left + x1, top + y1, x2 - x1, y2 - y1))
+                            )
+                        density_channel = channel
+                        break
         if barcodes:
             found_variants = [
                 argument
@@ -476,6 +526,8 @@ class VideoWidget(QWidget):
                 found_variants.append(f"adaptive {adaptive_variant}")
             if red_crop_detected:
                 found_variants.append("red crop")
+            if density_channel:
+                found_variants.append(f"transition-density crop {density_channel}")
             logger.debug("Found barcodes with parameters %s", found_variants)
 
         return barcodes
