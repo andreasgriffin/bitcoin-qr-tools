@@ -39,14 +39,15 @@ On X11, the screen source captures the first monitor directly.
 ### Capture images for detection benchmarks
 
 Run `poetry run python capture_qr_images.py` and choose a camera or screen.
-Recording starts immediately and saves unmodified PNGs at 2 frames per second
-in `qr-captures/`. Adjust the rate in the window or pass `--fps 5` when starting.
-The actual rate is limited by the source and capture speed. Use **Pause recording**
-to stop capturing and close the
-window when finished; pending images are saved before exit. Use
-`--output-dir PATH` to choose another directory. Images are never overwritten, even if a
-generated filename already exists. Recording stops with an error if the disk
-cannot keep up or a write fails. X11 screen capture is sampled at roughly 30 Hz.
+Press Space or click **Start recording** to capture unmodified PNGs at 2 frames
+per second in `qr-captures/`. The recording indicator stays visible while
+capturing; press Space again to stop. Adjust the rate in the window or pass
+`--fps 5` when starting. The actual rate is limited by the source and capture
+speed. Close the window when finished; pending images are saved before exit.
+Use `--output-dir PATH` to choose another directory. Filenames contain the UTC
+capture timestamp, with a suffix for collisions, and existing files are never
+overwritten. Recording stops with an error if the disk cannot keep up or a write
+fails. X11 screen capture is sampled at roughly 30 Hz.
 
 To benchmark a saved image, run:
 

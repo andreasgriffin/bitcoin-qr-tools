@@ -4,13 +4,13 @@ import argparse
 import sys
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
-from uuid import uuid4
 
 import numpy as np
 from PIL import Image
-from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QCloseEvent, QImage, QPixmap
+from PyQt6.QtCore import QEvent, QObject, Qt, QTimer
+from PyQt6.QtGui import QCloseEvent, QImage, QKeyEvent, QKeySequence, QPixmap, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -27,14 +27,18 @@ from bitcoin_qr_tools.gui.qt_camera import QtCamera
 from bitcoin_qr_tools.screen_camera import ScreenCamera
 
 
-def save_frame(frame: np.ndarray, output_dir: Path) -> Path:
-    """Save an RGB frame as a PNG without replacing an existing file."""
+def save_frame(frame: np.ndarray, output_dir: Path, captured_at: datetime | None = None) -> Path:
+    """Save an RGB frame as a timestamped PNG without replacing an existing file."""
     output_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = (captured_at or datetime.now(UTC)).astimezone(UTC)
+    basename = timestamp.strftime("%Y%m%dT%H%M%S.%fZ")
+    suffix = 0
     while True:
-        path = output_dir / f"{uuid4()}.png"
+        path = output_dir / f"{basename}{f'_{suffix}' if suffix else ''}.png"
         try:
             file = path.open("xb")
         except FileExistsError:
+            suffix += 1
             continue
         try:
             with file:
@@ -51,7 +55,7 @@ class CaptureWindow(QWidget):
     def __init__(self, output_dir: Path, fps: float = 2.0):
         super().__init__()
         self.output_dir = output_dir
-        self.recording = True
+        self.recording = False
         self.saved_frames = 0
         self.pending: set[Future[Path]] = set()
         self.writer = ThreadPoolExecutor(max_workers=1)
@@ -71,9 +75,14 @@ class CaptureWindow(QWidget):
         self.fps.setSingleStep(0.5)
         self.fps.setValue(fps)
         self.fps.valueChanged.connect(self.on_fps_changed)
-        self.record_button = QPushButton("Pause recording")
+        self.fps.installEventFilter(self)
+        self.fps.lineEdit().installEventFilter(self)
+        self.record_button = QPushButton("Start recording (Space)")
         self.record_button.clicked.connect(self.toggle_recording)
-        self.status = QLabel(f"Recording to {output_dir}")
+        self.indicator = QLabel()
+        self.indicator.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.update_recording_indicator()
+        self.status = QLabel(f"Ready to save to {output_dir}")
         self.status.setWordWrap(True)
 
         controls = QHBoxLayout()
@@ -83,9 +92,14 @@ class CaptureWindow(QWidget):
         controls.addWidget(self.fps)
         controls.addWidget(self.record_button)
         layout = QVBoxLayout(self)
+        layout.addWidget(self.indicator)
         layout.addWidget(self.preview, 1)
         layout.addLayout(controls)
         layout.addWidget(self.status)
+
+        self.shortcut = QShortcut(QKeySequence("Space"), self)
+        self.shortcut.setAutoRepeat(False)
+        self.shortcut.activated.connect(self.toggle_recording)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update_frame)
@@ -115,19 +129,37 @@ class CaptureWindow(QWidget):
             33 if self.frame_signal is not None or camera is None or isinstance(camera, ScreenCamera) else 0
         )
 
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        # The spin box's editor normally consumes Space before QShortcut sees it.
+        if isinstance(event, QKeyEvent) and event.key() == Qt.Key.Key_Space:
+            if event.type() == QEvent.Type.KeyPress and not event.isAutoRepeat():
+                self.toggle_recording()
+            if event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+                event.accept()
+                return True
+        return super().eventFilter(watched, event)
+
     def on_fps_changed(self, _fps: float):
         self.next_capture = 0.0
+
+    def update_recording_indicator(self):
+        self.indicator.setText("● RECORDING" if self.recording else "STOPPED")
+        color = "#b91c1c" if self.recording else "#374151"
+        self.indicator.setStyleSheet(
+            f"background-color: {color}; color: white; font-size: 20px; font-weight: bold; padding: 10px;"
+        )
+        self.record_button.setText("Stop recording (Space)" if self.recording else "Start recording (Space)")
 
     def toggle_recording(self):
         self.recording = not self.recording
         if self.recording:
             self.next_capture = 0.0
-        self.record_button.setText("Pause recording" if self.recording else "Resume recording")
-        self.status.setText("Recording" if self.recording else "Paused")
+        self.update_recording_indicator()
+        self.status.setText("Recording" if self.recording else "Stopped")
 
     def stop_recording(self, message: str):
         self.recording = False
-        self.record_button.setText("Resume recording")
+        self.update_recording_indicator()
         self.status.setText(message)
         print(message, file=sys.stderr, flush=True)
 
@@ -167,7 +199,12 @@ class CaptureWindow(QWidget):
                 return
             self.next_capture = now + 1.0 / self.fps.value()
             self.pending.add(
-                self.writer.submit(save_frame, np.ascontiguousarray(frame).copy(), self.output_dir)
+                self.writer.submit(
+                    save_frame,
+                    np.ascontiguousarray(frame).copy(),
+                    self.output_dir,
+                    datetime.now(UTC),
+                )
             )
             self.status.setText(f"Recording: {self.saved_frames} saved, {len(self.pending)} pending")
         # Preview updates are rate-limited independently of image capture.
