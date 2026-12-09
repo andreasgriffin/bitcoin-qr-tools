@@ -32,6 +32,11 @@ CAMERA_REFRESH_RETRY_MS = 1000
 CAMERA_REFRESH_MAX_RETRIES = 4
 
 
+def detection_brightness(minimum: float, maximum: float) -> int:
+    """Match the scanner's default hardware brightness for bright QR displays."""
+    return int(minimum + (maximum - minimum) / 5)
+
+
 def device_camera_key(identifier: str | int) -> CameraKey:
     return ("device", identifier)
 
@@ -144,7 +149,9 @@ class CameraManager(QObject):
             return frame
         except Exception as e:
             logger.debug("Could not capture image: %s", e)
-            if isinstance(camera, (CV2Camera, QtCamera)) and not getattr(camera, "_refresh_requested_for_failed_frame", False):
+            if isinstance(camera, (CV2Camera, QtCamera)) and not getattr(
+                camera, "_refresh_requested_for_failed_frame", False
+            ):
                 camera._refresh_requested_for_failed_frame = True
                 if not self.camera_refresh_timer.isActive():
                     self.schedule_camera_refresh()
@@ -289,6 +296,10 @@ class CameraManager(QObject):
         if isinstance(selected_camera, CV2Camera):
             self.change_brightness(selected_camera, value)
 
+    def set_detection_brightness(self, camera: TypeSomeCamera) -> None:
+        minimum, maximum, _ = self.get_brightness(camera)
+        self.set_brightness(detection_brightness(minimum, maximum), camera=camera)
+
     def set_brightness_defaults(self, camera: Any):
         if camera is not None:
             self.set_brightness(128, camera=camera)
@@ -366,13 +377,19 @@ class CameraManager(QObject):
                     logger.warning("Skipping camera without a stable device identifier")
                     continue
                 current = self.current_camera
-                if isinstance(current, QtCamera) and current.identifier == identifier and not current._capture_failed:
+                if (
+                    isinstance(current, QtCamera)
+                    and current.identifier == identifier
+                    and not current._capture_failed
+                ):
                     camera = current
                 else:
                     camera = QtCamera(device, identifier)
                 cameras.append((index, device.description().strip() or identifier, camera))
             labels = uniquify_camera_labels([name for _, name, _ in cameras])
-            return [(index, label, camera) for (index, _, camera), label in zip(cameras, labels, strict=False)]
+            return [
+                (index, label, camera) for (index, _, camera), label in zip(cameras, labels, strict=False)
+            ]
 
         camera_devices = get_qt_camera_devices()
         valid_cameras: list[tuple[int, str, TypeSomeCamera]] = []
@@ -467,4 +484,3 @@ class CameraManager(QObject):
         if self.current_camera is None:
             self.status_message.emit(translate("video", "No camera available"))
         self.camera_changed.emit()
-

@@ -36,6 +36,35 @@ platform; if it starts under XWayland, restart it with `QT_QPA_PLATFORM=wayland`
 
 On X11, the screen source captures the first monitor directly.
 
+### Capture images for detection benchmarks
+
+Run `poetry run python capture_qr_images.py` and choose a camera or screen.
+The tool requests 800 × 600 by default; use the camera resolution selector to
+try other sizes. The actual frame size is displayed next to the selector because
+cameras may not support every requested mode. OpenCV cameras use the same
+default hardware brightness as the scanner when supported. Press Space or click **Start recording**
+to capture unmodified PNGs at 2 frames
+per second in `qr-captures/`. The recording indicator stays visible while
+capturing; press Space again to stop. Adjust the rate in the window or pass
+`--fps 5` when starting. The actual rate is limited by the source and capture
+speed. Close the window when finished; pending images are saved before exit.
+Use `--output-dir PATH` to choose another directory. Filenames contain the UTC
+capture timestamp, with a suffix for collisions, and existing files are never
+overwritten. Recording stops with an error if the disk cannot keep up or a write
+fails. X11 screen capture is sampled at roughly 30 Hz.
+
+To benchmark a saved image, run:
+
+```sh
+poetry run python tools/benchmark_qr_detection.py --image qr-captures/IMAGE.png
+```
+
+### QR detection
+
+The scanner uses ZXing-C++ on the original frame and several transformed
+variants in parallel to improve detection in difficult conditions. The
+benchmark in `tools/benchmark_qr_detection.py` compares detection workloads.
+
 ### Detection even in bad light contitions and bad camera
 
 ![screenshot](docs/bad-light.png)
