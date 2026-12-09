@@ -178,3 +178,6 @@ test-seed
 .bitcoin_safe.config
 bitcoin_safe/gui/qt/data.csv
 data.csv
+
+# Local QR capture dataset
+/qr-captures/

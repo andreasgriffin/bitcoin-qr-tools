@@ -36,6 +36,22 @@ platform; if it starts under XWayland, restart it with `QT_QPA_PLATFORM=wayland`
 
 On X11, the screen source captures the first monitor directly.
 
+### Capture images for detection benchmarks
+
+Run `poetry run python capture_qr_images.py` and choose a camera or screen.
+Recording starts immediately and saves each captured frame as an unmodified PNG
+in `qr-captures/`. Use **Pause recording** to stop capturing and close the
+window when finished; pending images are saved before exit. Use `--output-dir
+PATH` to choose another directory. Images are never overwritten, even if a
+generated filename already exists. Recording stops with an error if the disk
+cannot keep up or a write fails. X11 screen capture is sampled at roughly 30 Hz.
+
+To benchmark a saved image, run:
+
+```sh
+poetry run python tools/benchmark_qr_detection.py --image qr-captures/IMAGE.png
+```
+
 ### QR detection
 
 The scanner uses ZXing-C++ on the original frame and several transformed
