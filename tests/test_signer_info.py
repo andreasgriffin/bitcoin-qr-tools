@@ -4,6 +4,92 @@ import pytest
 from bitcoin_safe_lib.bitcoin_data.data import DataType
 from bitcoin_safe_lib.bitcoin_data.utils import DecodingException, WrongNetwork
 from bitcoin_qr_tools.unified_decoder import UnifiedDecoder
+from bitcoin_qr_tools.ur.ur import UR
+from bitcoin_qr_tools.ur.ur_decoder import URDecoder
+from bitcoin_qr_tools.ur.ur_encoder import UREncoder
+from bitcoin_qr_tools.urtypes.crypto.hd_key import HDKey
+from bitcoin_qr_tools.urtypes.crypto.keypath import Keypath, PathComponent
+
+
+LEDGER_LIVE_EXPORT = "UR:CRYPTO-HDKEY/PDAOWKAXHDCLAXTNNEKIMODIDKTDBYMWYLROMDKERSSOEHPSSPJPLEIMRODPIYRODPMDSRRLVSDSECAAHDCXTBDMFDVOGMMEHEYAPFTOVELYEMYTGDJSROWMCEBBDWYKNTFRWSWKBTAEIEVTDTOLAHTAADEHOEADCSFNAOAEAMTAADDYOTADLNCSDWYKCSFNYKAEYKAOCYNETYLFKBAXAXAYCYVEMUPFOSASJNGRIHKKIAHSJPIECXGUISIHJZJZBKJKHSIAIAJLKPJTJYDMJZIHIEIOIHJPHEJZINKOIHOLLKLORE"
+
+
+def ledger_hdkey():
+    decoder = URDecoder()
+    decoder.receive_part(LEDGER_LIVE_EXPORT)
+    return HDKey.from_cbor(decoder.result.cbor)
+
+
+def test_ledger_live_export():
+    decoder = UnifiedDecoder(bdk.Network.BITCOIN)
+    decoder.add(LEDGER_LIVE_EXPORT)
+    assert decoder.is_complete()
+    with pytest.raises(DecodingException, match="Unsupported crypto-hdkey coin type: 60"):
+        decoder.get_complete_data()
+
+
+@pytest.mark.parametrize("multipart", [False, True])
+def test_bitcoin_crypto_hdkey_export(multipart):
+    hdkey = ledger_hdkey()
+    hdkey.use_info.type = 0
+    hdkey.use_info.network = None  # omitted network defaults to mainnet
+    hdkey.origin.components[1].index = 0
+    ur = UR("crypto-hdkey", hdkey.to_cbor())
+    encoder = UREncoder(ur, max_fragment_len=40 if multipart else 1000)
+    decoder = UnifiedDecoder(bdk.Network.BITCOIN)
+    while not encoder.is_complete():
+        decoder.add(encoder.next_part().upper())
+    assert decoder.is_complete()
+    data = decoder.get_complete_data()
+    assert data.data_type == DataType.SignerInfo
+    assert data.data.fingerprint == "9fd4827e"
+    assert data.data.key_origin == "m/44h/0h/0h"
+    assert (
+        data.data.xpub
+        == "xpub6DLDLpVUDGgNRNSCam7EFLmSjBo7TQKJnG3Qk1wjSrwYbGm2dZ7pzC8h8AP7iKCAtmpE1ZmFmCbqzps5MGeFnx5yE82qpJFv61mAyJHw8Vj"
+    )
+    assert data.data.name == "Keycard Shell"
+
+
+def test_crypto_hdkey_wrong_network():
+    hdkey = ledger_hdkey()
+    hdkey.use_info.type = 0
+    decoder = UnifiedDecoder(bdk.Network.TESTNET)
+    decoder.add(UREncoder.encode(UR("crypto-hdkey", hdkey.to_cbor())))
+    with pytest.raises(WrongNetwork):
+        decoder.get_complete_data()
+
+
+def test_crypto_hdkey_testnet_and_children():
+    hdkey = ledger_hdkey()
+    hdkey.use_info.type = 0
+    hdkey.use_info.network = 1
+    hdkey.children = Keypath([PathComponent(0, False), PathComponent(None, False)], None, None)
+    decoder = UnifiedDecoder(bdk.Network.TESTNET)
+    decoder.add(UREncoder.encode(UR("crypto-hdkey", hdkey.to_cbor())))
+    data = decoder.get_complete_data()
+    assert data.data_type == DataType.SignerInfo
+    assert data.data.xpub.startswith("tpub")
+    assert data.data.derivation_path == "/0/*"
+
+
+def test_crypto_hdkey_omitted_use_info_defaults_to_bitcoin_mainnet():
+    hdkey = ledger_hdkey()
+    hdkey.use_info = None
+    decoder = UnifiedDecoder(bdk.Network.BITCOIN)
+    decoder.add(UREncoder.encode(UR("crypto-hdkey", hdkey.to_cbor())))
+    assert decoder.get_complete_data().data.xpub.startswith("xpub")
+
+
+@pytest.mark.parametrize("field", ["private_key", "chain_code", "origin", "parent_fingerprint"])
+def test_crypto_hdkey_rejects_incomplete_or_private_keys(field):
+    hdkey = ledger_hdkey()
+    hdkey.use_info.type = 0
+    setattr(hdkey, field, True if field == "private_key" else None)
+    decoder = UnifiedDecoder(bdk.Network.BITCOIN)
+    decoder.add(UREncoder.encode(UR("crypto-hdkey", hdkey.to_cbor())))
+    with pytest.raises(DecodingException):
+        decoder.get_complete_data()
 
 
 def test_signer_infos():

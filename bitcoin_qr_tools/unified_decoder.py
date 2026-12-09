@@ -12,6 +12,7 @@ from bitcoin_qr_tools import bbqr
 from bitcoin_qr_tools.bbqr.consts import FILETYPE_NAMES, KNOWN_FILETYPES
 from bitcoin_qr_tools.ur_tools import URTools
 from bitcoin_qr_tools.urtypes.crypto.account import CRYPTO_ACCOUNT
+from bitcoin_qr_tools.urtypes.crypto.hd_key import CRYPTO_HDKEY, HDKey
 from bitcoin_qr_tools.urtypes.crypto.output import CRYPTO_OUTPUT
 from bitcoin_qr_tools.urtypes.crypto.psbt import CRYPTO_PSBT
 
@@ -155,6 +156,9 @@ class URCollector(BaseCollector):
     def is_account(self, s: str):
         return re.search(f"^UR:{CRYPTO_ACCOUNT.type.upper()}/", s, re.IGNORECASE)
 
+    def is_hdkey(self, s: str):
+        return re.search(f"^UR:{CRYPTO_HDKEY.type.upper()}/", s, re.IGNORECASE)
+
     def is_bytes(self, s: str):
         return re.search(f"^UR:{BYTES.type.upper()}/", s, re.IGNORECASE)
 
@@ -164,6 +168,8 @@ class URCollector(BaseCollector):
         if self.is_descriptor(s):
             return True
         if self.is_account(s):
+            return True
+        if self.is_hdkey(s):
             return True
         if self.is_bytes(s):
             return True
@@ -179,6 +185,10 @@ class URCollector(BaseCollector):
         elif self.decoder.result.type == CRYPTO_ACCOUNT.type:
             return URTools.decode_account_as_signer_infos(
                 UR_ACCOUNT.from_cbor(self.decoder.result.cbor), network=self.network
+            )
+        elif self.decoder.result.type == CRYPTO_HDKEY.type:
+            return URTools.decode_hdkey_as_signer_info(
+                HDKey.from_cbor(self.decoder.result.cbor), self.network
             )
         elif self.decoder.result.type == CRYPTO_PSBT.type:
             qr_content = UR_PSBT.from_cbor(self.decoder.result.cbor).data
