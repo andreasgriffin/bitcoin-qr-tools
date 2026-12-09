@@ -90,6 +90,8 @@ def test_qt_source_samples_delivered_frames(tmp_path, monkeypatch):
     class FakeQtCamera:
         def __init__(self):
             self._sink = Mock()
+            self.device = Mock()
+            self.device.videoFormats.return_value = []
 
     monkeypatch.setattr("capture_qr_images.QtCamera", FakeQtCamera)
     manager = Mock()
@@ -179,3 +181,47 @@ def test_space_toggles_recording_indicator_and_capture(tmp_path, monkeypatch):
     assert window.indicator.text() == "STOPPED"
     window.close()
     assert len(list(tmp_path.glob("*.png"))) == 1
+
+
+def test_opencv_camera_requests_largest_reported_mode(monkeypatch):
+    from unittest.mock import Mock
+
+    import cv2
+    from PyQt6.QtCore import QSize
+
+    from bitcoin_qr_tools.cv2camera import CV2Camera
+    from capture_qr_images import choose_largest_camera_mode
+
+    sizes = [QSize(640, 480), QSize(1920, 1080), QSize(1280, 720)]
+    formats = [SimpleNamespace(resolution=lambda size=size: size) for size in sizes]
+    device = SimpleNamespace(id=lambda: b"/dev/video9", videoFormats=lambda: formats)
+    monkeypatch.setattr("capture_qr_images.QMediaDevices", SimpleNamespace(videoInputs=lambda: [device]))
+    dimensions = {cv2.CAP_PROP_FRAME_WIDTH: 640, cv2.CAP_PROP_FRAME_HEIGHT: 480}
+    capture = Mock()
+    capture.get.side_effect = lambda prop: dimensions[prop]
+    capture.set.side_effect = lambda prop, value: dimensions.__setitem__(prop, value) or True
+    camera = CV2Camera("/dev/video9")
+    camera._cam = capture
+    choose_largest_camera_mode(camera)
+    assert dimensions == {cv2.CAP_PROP_FRAME_WIDTH: 1920, cv2.CAP_PROP_FRAME_HEIGHT: 1080}
+
+
+def test_qt_camera_requests_largest_reported_mode():
+    from unittest.mock import Mock
+
+    from PyQt6.QtCore import QSize
+
+    from bitcoin_qr_tools.gui.qt_camera import QtCamera
+    from capture_qr_images import choose_largest_camera_mode
+
+    small = SimpleNamespace(resolution=lambda: QSize(640, 480), maxFrameRate=lambda: 30)
+    large = SimpleNamespace(resolution=lambda: QSize(1920, 1080), maxFrameRate=lambda: 30)
+    camera = QtCamera.__new__(QtCamera)
+    camera.device = SimpleNamespace(videoFormats=lambda: [small, large])
+    camera._camera = Mock()
+    camera._frame = np.zeros((1, 1, 3), dtype=np.uint8)
+    choose_largest_camera_mode(camera)
+    camera._camera.stop.assert_called_once()
+    camera._camera.setCameraFormat.assert_called_once_with(large)
+    camera._camera.start.assert_called_once()
+    assert camera._frame is None

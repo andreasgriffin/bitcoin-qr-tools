@@ -39,7 +39,9 @@ On X11, the screen source captures the first monitor directly.
 ### Capture images for detection benchmarks
 
 Run `poetry run python capture_qr_images.py` and choose a camera or screen.
-Press Space or click **Start recording** to capture unmodified PNGs at 2 frames
+The tool requests the largest camera mode it can find and displays the actual
+frame size next to the source selector. Press Space or click **Start recording**
+to capture unmodified PNGs at 2 frames
 per second in `qr-captures/`. The recording indicator stays visible while
 capturing; press Space again to stop. Adjust the rate in the window or pass
 `--fps 5` when starting. The actual rate is limited by the source and capture
